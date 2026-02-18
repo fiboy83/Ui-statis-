@@ -2,8 +2,6 @@ import type { Metadata } from 'next';
 import { Inter, Roboto_Mono } from 'next/font/google';
 import './globals.css';
 import { Toaster } from '@/components/ui/toaster';
-import { PrivyClientProvider } from '@/components/providers/privy-provider';
-
 
 export const metadata: Metadata = {
   title: 'Vibesphere',
@@ -37,9 +35,7 @@ export default function RootLayout({
         <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700&display=swap" rel="stylesheet" />
       </head>
       <body className="font-body antialiased">
-        <PrivyClientProvider>
-          {children}
-        </PrivyClientProvider>
+        {children}
         <Toaster />
       </body>
     </html>

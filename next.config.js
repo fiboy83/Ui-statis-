@@ -1,30 +1,6 @@
 /** @type {import('next').NextConfig} */
 
-const securityHeaders = [
-  {
-    key: 'X-Content-Type-Options',
-    value: 'nosniff',
-  },
-  {
-    key: 'Referrer-Policy',
-    value: 'origin-when-cross-origin',
-  },
-  {
-    key: 'Permissions-Policy',
-    value: "camera=(), microphone=(), geolocation=()",
-  },
-  {
-    key: 'Cross-Origin-Opener-Policy',
-    value: 'same-origin-allow-popups',
-  },
-  {
-    key: 'Cross-Origin-Embedder-Policy',
-    value: 'unsafe-none',
-  },
-];
-
 const nextConfig = {
-  /* config options here */
   typescript: {
     ignoreBuildErrors: true,
   },
@@ -52,14 +28,6 @@ const nextConfig = {
         pathname: '/**',
       },
     ],
-  },
-  async headers() {
-    return [
-      {
-        source: '/:path*',
-        headers: securityHeaders,
-      },
-    ];
   },
 };
 

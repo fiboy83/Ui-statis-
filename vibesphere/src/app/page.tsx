@@ -1,33 +1,14 @@
-
 'use client';
 
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Menu, Search, X, Share2, MessageSquare, Repeat, Heart, Send, Copy, ArrowLeft, Edit2, FileUp, Video, Type, FileText, Bookmark, User, Bell, DollarSign, Settings, Landmark, Network } from 'lucide-react';
-import { usePrivy, useWallets } from '@privy-io/react-auth';
-import { createPublicClient, http, formatEther, parseEther, createWalletClient, custom, fallback } from 'viem';
-import { pharosTestnet } from '@/components/providers/privy-provider';
+import { Menu, Search, X, Share2, MessageSquare, Repeat, Sparkles, Send, Copy, ArrowLeft, Edit2, FileUp, Video, Type, FileText, Bookmark, User, Bell, DollarSign, Settings, Landmark, Network, Globe } from 'lucide-react';
 import { useToast } from "@/hooks/use-toast";
-import { postContractAddress, postContractAbi, identityContractAddress, identityContractAbi } from '@/constants/contracts';
 import { cn } from '@/lib/utils';
-import { useDebounce } from 'use-debounce';
-
-
-// --- PHAROS CHAIN ID ---
-const PHAROS_CHAIN_ID = 688689;
-const GLOBAL_FEED_KEY = 'vibesphere_global_feed';
-const AUTH_KEY = 'vibe_auth';
-
-// --- VIEM PUBLIC CLIENT ---
-const publicClient = createPublicClient({
-  chain: pharosTestnet,
-  transport: fallback([
-    http('https://rpc.evm.pharos.testnet.cosmostation.io'),
-    http('https://atlantic.dplabs-internal.com'),
-    http('https://sp-pharos-atlantic-rpc.dplabs-internal.com'),
-  ]),
-});
-
+import { formatDistanceToNow } from 'date-fns';
+import { VibeAction } from '@/components/app/VibeAction';
+import { ProfileInteraction } from '@/components/app/ProfileInteraction';
+import { mockFeed, mockUser, mockNotifications, mockConversations, mockMessages } from '@/lib/data';
 
 // --- Helper Functions ---
 function hexToRgb(hex: string): [number, number, number] | null {
@@ -96,16 +77,39 @@ const getDominantColorFromImage = (imageUrl: string, onComplete: (hslValues: str
     };
 };
 
-// --- COMPONENT: RESONANCE CARD ---
-const ResonanceCard = ({ children, style, onClick }: { children: React.ReactNode, style?: React.CSSProperties, onClick?: () => void }) => {
+const nestComments = (commentList: any[]): any[] => {
+    if (!commentList || commentList.length === 0) return [];
+    
+    const commentMap: { [key: string]: any } = {};
+    
+    commentList.forEach(comment => {
+        commentMap[comment.id] = { ...comment, comments: [] };
+    });
+
+    const nestedComments: any[] = [];
+    
+    commentList.forEach(comment => {
+        const currentComment = commentMap[comment.id];
+        if (comment.parent_id && commentMap[comment.parent_id]) {
+            commentMap[comment.parent_id].comments.unshift(currentComment);
+        } else {
+            nestedComments.push(currentComment);
+        }
+    });
+
+    return nestedComments;
+};
+
+const ResonanceCard = ({ children, style, onClick, className }: { children: React.ReactNode, style?: React.CSSProperties, onClick?: () => void, className?: string }) => {
     const cardContent = (
       <motion.div 
         variants={{ hidden: { opacity: 0, y: 20 }, show: { opacity: 1, y: 0 } }}
         whileHover={onClick ? { y: -2 } : {}}
-        className="relative px-4 py-3 rounded-3xl bg-white/[0.02] border border-primary/20 backdrop-blur-3xl transition-all duration-500 hover:bg-white/[0.04] shadow-lg shadow-primary/10 hover:shadow-glow-md w-full"
+        className={cn("relative px-3 py-2 md:px-4 md:py-3 rounded-3xl bg-white/[0.02] border border-primary/20 backdrop-blur-3xl transition-all duration-500 hover:bg-white/[0.04] shadow-lg shadow-primary/10 hover:shadow-glow-md w-full", className)}
         style={style}
       >
         <div 
+          aria-hidden="true"
           className="absolute -top-10 -right-10 w-32 h-32 bg-primary blur-[80px] rounded-full opacity-20 pointer-events-none transition-colors duration-500"
         ></div>
         
@@ -120,218 +124,154 @@ const ResonanceCard = ({ children, style, onClick }: { children: React.ReactNode
     return cardContent;
 };
 
-
-// --- Sub-komponen untuk Sidebar Link ---
-const SidebarLink = ({ icon, label, onClick }: {icon: React.ReactNode, label: string, onClick: () => void}) => (
-  <button onClick={onClick} className="group flex items-center gap-4 transition-all">
-    <span className="text-slate-500 group-hover:text-purple-400 transition-colors">{icon}</span>
-    <span className="text-[11px] font-mono font-bold tracking-[0.2em] lowercase text-slate-400 group-hover:text-white">{label}</span>
-  </button>
-);
-
-
-// --- MAIN APP COMPONENT ---
 export default function VibesphereApp() {
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
-  const [isScrolling, setIsScrolling] = useState(false);
+  const [searchResults, setSearchResults] = useState<any[]>([]);
+  const [isNavVisible, setIsNavVisible] = useState(true);
+  const lastScrollY = useRef(0);
+  const scrollUpCount = useRef(0);
   const [commentText, setCommentText] = useState("");
-  const [showReceiveModal, setShowReceiveModal] = useState(false);
-  const [showSendModal, setShowSendModal] = useState(false);
-  const [recipient, setRecipient] = useState("");
-  const [amount, setAmount] = useState("");
-  const [balance, setBalance] = useState('0.00');
-  const [transactions, setTransactions] = useState<any[]>([]);
-  const [isSending, setIsSending] = useState(false);
-  const [isLoggingIn, setIsLoggingIn] = useState(false);
   const { toast } = useToast();
   
-  // --- INVITE GATE STATE ---
-  const [isAuthorized, setIsAuthorized] = useState(false);
-  const [inviteCode, setInviteCode] = useState('');
-  const [authError, setAuthError] = useState('');
-
-  // --- COMPOSER STATE ---
   const [isComposerOpen, setIsComposerOpen] = useState(false);
   const [composerTab, setComposerTab] = useState<'media' | 'tekt' | 'artikel'>('tekt');
+  const [composerTitle, setComposerTitle] = useState('');
   const [composerText, setComposerText] = useState('');
   const [mediaFile, setMediaFile] = useState<File | null>(null);
   const [mediaPreview, setMediaPreview] = useState<string | null>(null);
   const [mediaType, setMediaType] = useState<'image' | 'video' | null>(null);
   const mediaInputRef = useRef<HTMLInputElement>(null);
   const [isPosting, setIsPosting] = useState(false);
-
   
-  // --- PROFILE & IDENTITY STATE ENGINE ---
-  const [userHandle, setUserHandle] = useState<string | null>(null);
-  const [isClaiming, setIsClaiming] = useState(false);
-  const [claimInput, setClaimInput] = useState('');
-  const [debouncedClaimInput] = useDebounce(claimInput, 300);
-  const [isHandleAvailable, setIsHandleAvailable] = useState<boolean | null>(null);
-  const [isCheckingHandle, setIsCheckingHandle] = useState(false);
-  const [handleCheckError, setHandleCheckError] = useState<string | null>(null);
-
-  const [profile, setProfile] = useState({
-    username: 'Sovereign_User',
-    handle: 'user.vibes',
-    avatar: `https://api.dicebear.com/7.x/identicon/svg?seed=default-user&backgroundColor=a855f7`,
-    joinDate: 'vibing since now',
-    themeColor: '262 100% 70%',
-  });
+  const [profile, setProfile] = useState(mockUser);
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
-  const [tempProfile, setTempProfile] = useState({ username: '', joinDate: '' });
+  const [tempProfile, setTempProfile] = useState({ username: '', bio: '', extendedBio: '', websiteUrl: '' });
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const [profileTab, setProfileTab] = useState<'vibe' | 'revibe' | 'like'>('vibe');
+  const [profileTab, setProfileTab] = useState<'echo' | 'r-echo' | 'vibes'>('echo');
 
-  // --- INBOX STATE ---
-  const [inboxMessages, setInboxMessages] = useState([
-    { id: 1, from: 'nova.vibes', text: 'GM! Just saw your post on PIP-8, great points.', time: '1h', avatar: `https://api.dicebear.com/7.x/identicon/svg?seed=nova.vibes&backgroundColor=a855f7`, self: false },
-    { id: 2, from: 'user.vibes', text: 'Thanks! Appreciate the feedback.', time: '58m', avatar: `https://api.dicebear.com/7.x/identicon/svg?seed=default-user&backgroundColor=a855f7`, self: true },
-    { id: 3, from: 'gov.vibes', text: 'Your vote on PIP-8 has been confirmed.', time: '30m', avatar: `https://api.dicebear.com/7.x/identicon/svg?seed=gov.vibes&backgroundColor=ef4444`, self: false },
-    { id: 4, from: 'ql.vibes', text: 'The new DApp is live, check it out on Pharos.', time: '15m', avatar: `https://api.dicebear.com/7.x/identicon/svg?seed=ql.vibes&backgroundColor=06b6d4`, self: false },
-  ]);
+  const [conversations, setConversations] = useState(mockConversations);
+  const [activeConversationMessages, setActiveConversationMessages] = useState<any[]>([]);
   const [inboxInput, setInboxInput] = useState('');
+  
+  const [feed, setFeed] = useState(mockFeed);
+  const [isLoadingFeed, setIsLoadingFeed] = useState(false);
+  const [bookmarkedPosts, setBookmarkedPosts] = useState<(number|string)[]>([]);
+  const [likedPosts, setLikedPosts] = useState<(number|string)[]>([]);
+  const [expandedItems, setExpandedItems] = useState<(number|string)[]>([]);
+  const [vibedProfiles, setVibedProfiles] = useState<string[]>([]);
 
-
-  // --- FEED & BOOKMARK STATE ---
-  const initialFeedData = [
-    { id: 1, userId: "nova.vibes", username: "Nova_Architect", handle: "nova.vibes", avatar: `https://api.dicebear.com/7.x/identicon/svg?seed=nova.vibes&backgroundColor=a855f7`, time: "2m", text: "GM PHAROS Fam! The sovereign vibes are strong today.", type: "tekt", commentCount: 4, repostCount: 5, likeCount: 42, media: null, comments: [
-        { id: 201, userId: "alpha_vibes.vibes", username: "Alpha_Vibes", handle: "alpha_vibes.vibes", avatar: `https://api.dicebear.com/7.x/identicon/svg?seed=alpha_vibes.vibes&backgroundColor=10b981`, time: "5m", text: "kedaulatan digital!", commentCount: 0, repostCount: 0, likeCount: 2, bookmarked: false, comments: [] },
-        { id: 202, userId: "beta_coder.vibes", username: "Beta_Coder", handle: "beta_coder.vibes", avatar: `https://api.dicebear.com/7.x/identicon/svg?seed=beta_coder.vibes&backgroundColor=3b82f6`, time: "3m", text: "layout mantap bro", commentCount: 0, repostCount: 0, likeCount: 5, bookmarked: false, comments: [] },
-        { id: 203, userId: "gamma_soul.vibes", username: "Gamma_Soul", handle: "gamma_soul.vibes", avatar: `https://api.dicebear.com/7.x/identicon/svg?seed=gamma_soul.vibes&backgroundColor=f97316`, time: "1m", text: "cek pharos rpc", commentCount: 1, repostCount: 1, likeCount: 1, bookmarked: false, comments: [] },
-        { id: 101, userId: "ql.vibes", username: "Quantum_Leaper", handle: "ql.vibes", avatar: `https://api.dicebear.com/7.x/identicon/svg?seed=ql.vibes&backgroundColor=06b6d4`, time: "1m", text: "this is fire. the future is now.", commentCount: 1, repostCount: 0, likeCount: 3, bookmarked: false, comments: [
-             { id: 1011, userId: "nova.vibes", username: "Nova_Architect", handle: "nova.vibes", avatar: `https://api.dicebear.com/7.x/identicon/svg?seed=nova.vibes&backgroundColor=a855f7`, time: "now", text: "indeed it is!", commentCount: 0, repostCount: 0, likeCount: 1, bookmarked: false, comments: [] }
-        ] }
-    ] },
-    { id: 2, userId: "ql.vibes", username: "Quantum_Leaper", handle: "ql.vibes", avatar: `https://api.dicebear.com/7.x/identicon/svg?seed=ql.vibes&backgroundColor=06b6d4`, time: "30m", text: "Just deployed a new DApp on PHAROS... the speed is unreal. Year 3000 is now.", type: "tekt", commentCount: 0, repostCount: 2, likeCount: 28, media: null, comments: [] },
-    { id: 3, userId: "gov.vibes", username: "DAO_Steward", handle: "gov.vibes", avatar: `https://api.dicebear.com/7.x/identicon/svg?seed=gov.vibes&backgroundColor=ef4444`, time: "2h", 
-      text: `New governance proposal PIP-8 is live. It suggests adjusting the liquidity provider rewards to incentivize smaller, more diverse pools. This is critical for network health and decentralization.\n\nKey points:\n- Reduce rewards for top 5 pools by 10%\n- Increase rewards for pools outside top 20 by 15%\n- Introduce a 2-week lock-up period for new LPs to claim boosted rewards.\n\nThis will prevent whale dominance and foster a more resilient ecosystem. Please review the full proposal on-chain and cast your vote. Your vibe matters.`, 
-      type: "artikel" , commentCount: 1, repostCount: 15, likeCount: 99, media: null,
-      comments: [
-          { id: 301, userId: "user.vibes", username: "Sovereign_User", handle: "user.vibes", avatar: `https://api.dicebear.com/7.x/identicon/svg?seed=chrono.vibes&backgroundColor=f59e0b`, time: "1h", text: "Important proposal. Everyone should vote.", commentCount: 0, repostCount: 2, likeCount: 10, bookmarked: false, comments: [] }
-      ]
-    },
-    { id: 4, userId: "user.vibes", username: "Sovereign_User", handle: "user.vibes", avatar: `https://api.dicebear.com/7.x/identicon/svg?seed=chrono.vibes&backgroundColor=f59e0b`, time: "5h", text: "Just aped into the new 'Ethereal Void' NFT collection. The art is pure Year 3000 aesthetic.", type: "tekt", commentCount: 0, repostCount: 3, likeCount: 66, media: null, comments: [] },
-  ];
-  const [feed, setFeed] = useState(initialFeedData);
-  const [bookmarkedPosts, setBookmarkedPosts] = useState<number[]>([]);
-  const [likedPosts, setLikedPosts] = useState<number[]>([]);
-  const [expandedPosts, setExpandedPosts] = useState<number[]>([]);
-
-
-  // --- SOCIAL ACTION STATE ---
   const [showShareModal, setShowShareModal] = useState(false);
   const [postToShare, setPostToShare] = useState<any | null>(null);
-
-  // --- FOCUS MODE & COMMENT STATE ---
+  
   const [isCommentSectionVisible, setIsCommentSectionVisible] = useState(false);
   const [focusedCommentId, setFocusedCommentId] = useState<number | null>(null);
+  const [replyingTo, setReplyingTo] = useState<number | null>(null);
+  
+  const [hasUnreadNotifications, setHasUnreadNotifications] = useState(true);
+  const [hasUnreadMessages, setHasUnreadMessages] = useState(true);
+  const [notifications, setNotifications] = useState(mockNotifications);
 
-  // --- NAVIGATION STATE ---
-  const [viewStack, setViewStack] = useState([{ tab: 'home', viewingProfile: null, focusedPost: null }]);
+  const [viewStack, setViewStack] = useState<any[]>([{ tab: 'home', viewingProfile: null, focusedPost: null, conversationWith: null }]);
   const currentView = viewStack[viewStack.length - 1];
-  const { tab: activeTab, viewingProfile, focusedPost } = currentView;
+  const { tab: activeTab, viewingProfile, focusedPost, conversationWith } = currentView;
   const parentView = viewStack.length > 2 ? viewStack[viewStack.length - 2] : null;
   const isCommentView = focusedPost && parentView?.focusedPost;
   const parentPostForCommentView = isCommentView ? parentView.focusedPost : null;
+  const isHomeView = activeTab === 'home' && !focusedPost && !viewingProfile;
 
-  // --- CORE SESSION & PROFILE ENGINE (PRIVY) ---
-  const { ready, authenticated, login, logout } = usePrivy();
-  const { wallets } = useWallets();
-  const wallet = wallets && wallets.length > 0 ? wallets[0] : undefined;
-  const isConnected = ready && authenticated && !!wallet;
-
-  const fetchUserHandle = useCallback(async () => {
-    if (!wallet?.address) return;
-    try {
-      const handle = await publicClient.readContract({
-        address: identityContractAddress as `0x${string}`,
-        abi: identityContractAbi,
-        functionName: 'getHandleByAddress',
-        args: [wallet.address as `0x${string}`],
-      }) as string;
-
-      if (handle) {
-        setUserHandle(handle);
-        setProfile(p => ({ ...p, handle: `${handle}.vibes` }));
-      } else {
-        setUserHandle(null);
-      }
-    } catch (error) {
-      console.error("Failed to fetch handle", error);
-      setUserHandle(null);
-    }
-  }, [wallet?.address]);
-
-  useEffect(() => {
-    fetchUserHandle();
-  }, [fetchUserHandle]);
-
-  useEffect(() => {
-    const checkHandle = async () => {
-      if (!debouncedClaimInput) {
-        setIsHandleAvailable(null);
-        return;
-      }
-      setIsCheckingHandle(true);
-      setHandleCheckError(null);
-      try {
-        const isTaken = await publicClient.readContract({
-          address: identityContractAddress as `0x${string}`,
-          abi: identityContractAbi,
-          functionName: 'isHandleTaken',
-          args: [debouncedClaimInput],
-        });
-        setIsHandleAvailable(!isTaken);
-      } catch (error: any) {
-        setHandleCheckError('Gagal cek handle di jaringan Pharos.');
-        setIsHandleAvailable(null);
-      } finally {
-        setIsCheckingHandle(false);
-      }
-    };
-
-    checkHandle();
-  }, [debouncedClaimInput]);
-  
-  const handleToggleBookmark = (postId: number) => {
-    const newBookmarkedPosts = bookmarkedPosts.includes(postId)
-      ? bookmarkedPosts.filter(id => id !== postId)
-      : [...bookmarkedPosts, postId];
-    setBookmarkedPosts(newBookmarkedPosts);
-    if (wallet?.address) {
-      safeLocalStorageSet(`vibesphere_bookmarks_${wallet.address}`, JSON.stringify(newBookmarkedPosts));
-    }
+  const handleVibe = (handle: string) => {
+    setVibedProfiles(prev => [...prev, handle]);
+    toast({ title: `Now vibing with @${handle}` });
   };
 
+  const handleUnvibe = (handle: string) => {
+      setVibedProfiles(prev => prev.filter(h => h !== handle));
+      toast({ title: `Stopped vibing with @${handle}` });
+  };
+
+  const handleNotificationClick = () => {
+    pushView({ tab: 'notifications' });
+    setHasUnreadNotifications(false);
+    setNotifications(prev => prev.map(n => ({ ...n, unread: false })));
+  };
+  
+  const handleInboxClick = () => {
+    pushView({ tab: 'inbox' });
+    setHasUnreadMessages(false);
+  };
+
+  useEffect(() => {
+    if (conversationWith) {
+      const partner = viewingProfile;
+      if (partner?.pharos_address) {
+        setActiveConversationMessages(mockMessages);
+      }
+    }
+  }, [conversationWith, viewingProfile]);
+  
+  useEffect(() => {
+    if (replyingTo) {
+      setCommentText("");
+    }
+  }, [replyingTo]);
+
+  useEffect(() => {
+    if (focusedPost) {
+      setCommentText("");
+      setReplyingTo(null);
+      setFocusedCommentId(null);
+    }
+  }, [focusedPost]);
+
+  const handleToggleBookmark = (postId: number | string) => {
+    setBookmarkedPosts(prev => 
+      prev.includes(postId) ? prev.filter(id => id !== postId) : [...prev, postId]
+    );
+    toast({ title: bookmarkedPosts.includes(postId) ? "Bookmark removed" : "Vibe bookmarked" });
+  };
+  
+  useEffect(() => {
+    if (searchQuery.trim() === '') {
+      setSearchResults([]);
+      return;
+    }
+    const lowerCaseQuery = searchQuery.toLowerCase();
+    const results = feed.filter(item => 
+      item.text?.toLowerCase().includes(lowerCaseQuery) || 
+      item.username?.toLowerCase().includes(lowerCaseQuery) || 
+      item.handle?.toLowerCase().includes(lowerCaseQuery)
+    );
+    setSearchResults(results);
+  }, [searchQuery, feed]);
 
   const pushView = (newView: Partial<typeof currentView>) => {
-    // If navigating to home tab, reset the stack
     if (newView.tab === 'home' && !newView.focusedPost && !newView.viewingProfile) {
-        setViewStack([{ tab: 'home', viewingProfile: null, focusedPost: null }]);
-        setIsSidebarOpen(false);
-        return;
+      setViewStack([{ tab: 'home', viewingProfile: null, focusedPost: null, conversationWith: null }]);
+      setIsSidebarOpen(false);
+      return;
     }
-
     const isNewTab = newView.tab && newView.tab !== currentView.tab;
-    
-    // When switching to ANY OTHER main tab, ADD to the stack
-    if (isNewTab && ['bookmarks', 'profile', 'notifications', 'defi', 'swap', 'settings', 'wallet', 'market', 'inbox'].includes(newView.tab!)) {
-        setViewStack(prev => [...prev, { tab: newView.tab!, viewingProfile: null, focusedPost: null }]);
+    if (isNewTab && ['bookmarks', 'profile', 'notifications', 'pharos-eco', 'settings', 'wallet', 'market'].includes(newView.tab!)) {
+      setViewStack(prev => [...prev, { tab: newView.tab!, viewingProfile: newView.viewingProfile || null, focusedPost: null, conversationWith: null }]);
+    } else if (newView.tab === 'inbox') {
+      setViewStack(prev => [...prev, { 
+        tab: 'inbox', 
+        viewingProfile: newView.viewingProfile || currentView.viewingProfile,
+        focusedPost: null, 
+        conversationWith: newView.conversationWith || null 
+      }]);
     } else {
-        // This handles drilling down (e.g. focusing a post, or a user profile which is not a main tab)
-        const baseView = isNewTab ? { tab: 'home', viewingProfile: null, focusedPost: null } : currentView;
-        setViewStack(prev => [...prev, { ...baseView, ...newView }]);
+      const baseView = isNewTab ? { tab: 'home', viewingProfile: null, focusedPost: null, conversationWith: null } : currentView;
+      setViewStack(prev => [...prev, { ...baseView, ...newView }]);
     }
-
     if (newView.tab === 'profile' || newView.tab === 'user-profile') {
-        setProfileTab('vibe');
+      setProfileTab('echo');
     }
-
-    setIsSidebarOpen(false); // Always close sidebar on navigation
+    setIsSidebarOpen(false);
     if (newView.focusedPost) {
-        setIsCommentSectionVisible(true); // Auto-expand comments in detail view
+      setIsCommentSectionVisible(true);
     }
   };
 
@@ -341,144 +281,6 @@ export default function VibesphereApp() {
     }
   };
 
-  
-  // --- STORAGE HELPERS ---
-  const safeLocalStorageSet = (key: string, value: string) => {
-    try {
-        localStorage.setItem(key, value);
-    } catch (e: any) {
-        if (e.name === 'QuotaExceededError') {
-            toast({
-                variant: "destructive",
-                title: "Local cache full",
-                description: "Clearing older posts to make space.",
-            });
-            
-            try {
-                const feedKey = GLOBAL_FEED_KEY;
-                const currentFeedStr = localStorage.getItem(feedKey);
-                if (currentFeedStr) {
-                    const currentFeed = JSON.parse(currentFeedStr);
-                    if(Array.isArray(currentFeed) && currentFeed.length > 1) {
-                        // Keep the newer half
-                        const newStoredFeed = currentFeed.slice(Math.ceil(currentFeed.length / 2));
-                        localStorage.setItem(feedKey, JSON.stringify(newStoredFeed));
-                        localStorage.setItem(key, value); // Retry
-                    } else {
-                       localStorage.removeItem(feedKey);
-                       localStorage.setItem(key, value); // Retry
-                    }
-                }
-            } catch (cleanupError) {
-                // Failsafe
-            }
-        }
-    }
-  }
-
-  const saveFeedToStorage = (currentFeed: any[]) => {
-      if (!wallet?.address) return;
-      // Keep only the 20 most recent posts
-      const feedToSave = currentFeed.slice(0, 20); 
-      safeLocalStorageSet(GLOBAL_FEED_KEY, JSON.stringify(feedToSave));
-  }
-
-
-  // --- LOCALSTORAGE & PROFILE/BOOKMARK/LIKE SYNC ---
-  useEffect(() => {
-    if (wallet?.address) {
-      // Load Profile
-      const savedProfile = localStorage.getItem(`vibesphere_profile_${wallet.address}`);
-      if (savedProfile) {
-        const parsed = JSON.parse(savedProfile);
-        // Don't load handle from here, it will be fetched from chain
-        setProfile({...parsed, handle: parsed.handle || `${wallet.address.slice(0, 6)}.vibes`});
-      } else {
-        const defaultProfile = {
-          username: 'Sovereign_User',
-          handle: `${wallet.address.slice(0, 6)}.vibes`,
-          avatar: `https://api.dicebear.com/7.x/identicon/svg?seed=${wallet.address}&backgroundColor=a855f7`,
-          joinDate: 'vibing since now',
-          themeColor: '262 100% 70%',
-        };
-        setProfile(defaultProfile);
-      }
-      
-      // Load Bookmarks
-      const savedBookmarks = localStorage.getItem(`vibesphere_bookmarks_${wallet.address}`);
-      if (savedBookmarks) {
-        setBookmarkedPosts(JSON.parse(savedBookmarks));
-      }
-
-      // Load Likes
-      const savedLikes = localStorage.getItem(`vibesphere_likes_${wallet.address}`);
-      if (savedLikes) {
-        setLikedPosts(JSON.parse(savedLikes));
-      }
-
-      // Load Transactions
-      const savedTransactions = localStorage.getItem(`vibesphere_transactions_${wallet.address}`);
-      if (savedTransactions) {
-        setTransactions(JSON.parse(savedTransactions));
-      } else {
-        setTransactions([]); // Reset on account change
-      }
-    }
-  }, [wallet?.address]);
-
-  // --- INVITE GATE CHECK ---
-  useEffect(() => {
-    const auth = localStorage.getItem(AUTH_KEY);
-    if (auth === 'true') {
-        setIsAuthorized(true);
-    }
-  }, []);
-
-  const handleInviteSubmit = () => {
-    const validCodes = ["VIBE-001", "VIBE-100", "PHRS-777"];
-    if (validCodes.includes(inviteCode.toUpperCase())) {
-        localStorage.setItem(AUTH_KEY, 'true');
-        setIsAuthorized(true);
-        setAuthError('');
-    } else {
-        setAuthError('invalid code. sovereignty denied.');
-    }
-  };
-
-  // --- REAL-TIME SOVEREIGN FEED ---
-  useEffect(() => {
-    const fetchGlobalFeed = () => {
-      const savedFeed = localStorage.getItem(GLOBAL_FEED_KEY);
-      if (savedFeed) {
-        try {
-          const parsedFeed = JSON.parse(savedFeed);
-          if (Array.isArray(parsedFeed)) {
-            setFeed(parsedFeed);
-          } else {
-            setFeed(initialFeedData);
-          }
-        } catch (e) {
-          setFeed(initialFeedData);
-        }
-      } else {
-        setFeed(initialFeedData);
-      }
-    };
-    
-    fetchGlobalFeed(); // Initial fetch
-    const intervalId = setInterval(fetchGlobalFeed, 3000); // Poll every 3 seconds
-    
-    return () => clearInterval(intervalId);
-  }, []);
-
-  useEffect(() => {
-    if (wallet?.address && profile.handle !== 'user.vibes') {
-      safeLocalStorageSet(`vibesphere_profile_${wallet.address}`, JSON.stringify(profile));
-    }
-  }, [profile, wallet?.address]);
-
-
-  // --- GLOBAL THEME CONTROLLER ---
   useEffect(() => {
     if (profile.themeColor) {
         document.documentElement.style.setProperty('--primary', profile.themeColor);
@@ -488,119 +290,7 @@ export default function VibesphereApp() {
         setTimeout(() => document.body.classList.remove('theme-transition'), 1000);
     }
   }, [profile.themeColor]);
-  
-  
-  // --- REAL-TIME BALANCE ---
-  useEffect(() => {
-    const fetchBalance = async () => {
-      if (!wallet?.address) return;
-      try {
-        const response = await fetch(`/api/balance?address=${wallet.address}`);
-        if (!response.ok) {
-            throw new Error('Network response was not ok');
-        }
-        const data = await response.json();
-        setBalance(data.balance);
-      } catch (error) {
-        setBalance('0.01'); // Fallback balance on error
-      }
-    }
 
-    if (isConnected && wallet?.address) {
-      fetchBalance();
-    }
-  }, [isConnected, wallet?.address]);
-
-  const handleLogin = async () => {
-    setIsLoggingIn(true);
-    try {
-      await login();
-    } catch (error) {
-      toast({
-        variant: "destructive",
-        title: "no sovereign wallet found.",
-        description: "try mises browser for a better vibe.",
-      });
-    } finally {
-      setIsLoggingIn(false);
-    }
-  };
-
-  // Auto-switch chain if the connected wallet is on the wrong chain
-  useEffect(() => {
-    if (isConnected && wallet && wallet.chainId !== `eip155:${PHAROS_CHAIN_ID}`) {
-      wallet.switchChain(PHAROS_CHAIN_ID);
-    }
-  }, [isConnected, wallet]);
-
-  const disconnectWallet = async () => {
-    if (window.confirm("exit vibesphere? your sovereignty remains on-chain.")) {
-      await logout();
-      setIsSidebarOpen(false);
-    }
-  };
-
-  // --- WALLET & PROFILE FUNCTIONS ---
-  const copyAddress = () => {
-    if (wallet?.address) {
-      navigator.clipboard.writeText(wallet.address);
-      toast({title: "wallet address copied"});
-    }
-  };
-
-  const handleSend = async () => {
-    if (!wallet || !recipient || !amount) {
-      toast({ variant: "destructive", title: "recipient and amount are required."});
-      return;
-    }
-    const walletAddress = wallet.address;
-    if (!walletAddress) {
-      toast({ variant: "destructive", title: "Wallet address not found."});
-      return;
-    }
-  
-    setIsSending(true);
-    try {
-      const provider = await wallet.getEthereumProvider();
-      const walletClient = createWalletClient({
-        chain: pharosTestnet,
-        transport: custom(provider),
-      });
-  
-      const [address] = await walletClient.getAddresses();
-  
-      const transaction = {
-        account: address,
-        to: recipient as `0x${string}`,
-        value: parseEther(amount),
-        gas: 21000n,
-      };
-  
-      const txHash = await walletClient.sendTransaction(transaction);
-      
-      const newTx = {
-        hash: txHash,
-        from: address,
-        to: recipient,
-        value: parseEther(amount).toString(), // Save BigInt as string for JSON
-        timestamp: Date.now(),
-      };
-      const updatedTransactions = [newTx, ...transactions];
-      setTransactions(updatedTransactions);
-      safeLocalStorageSet(`vibesphere_transactions_${walletAddress}`, JSON.stringify(updatedTransactions));
-
-      toast({ title: "transaction sent", description: `view on explorer: ${txHash.slice(0,10)}...`});
-  
-      setShowSendModal(false);
-      setRecipient('');
-      setAmount('');
-    } catch (error) {
-      toast({ variant: "destructive", title: 'All RPC paths are blocked.', description: 'Check your connection or PHRS balance.'});
-    } finally {
-      setIsSending(false);
-    }
-  };
-  
   const handleAvatarClick = () => {
     fileInputRef.current?.click();
   };
@@ -611,17 +301,9 @@ export default function VibesphereApp() {
       const reader = new FileReader();
       reader.onloadend = () => {
         const imageUrl = reader.result as string;
-        
         getDominantColorFromImage(imageUrl, (newColorValues) => {
-            setProfile(prev => ({ 
-              ...prev, 
-              avatar: imageUrl,
-              themeColor: newColorValues,
-            }));
-
-            toast({
-              title: "vibe updated...",
-            });
+            setProfile(prev => ({ ...prev, avatar: imageUrl, themeColor: newColorValues }));
+            toast({ title: "Vibe updated..." });
         });
       };
       reader.readAsDataURL(file);
@@ -629,56 +311,54 @@ export default function VibesphereApp() {
   };
 
   const openProfileModal = () => {
-    setTempProfile({ username: profile.username, joinDate: profile.joinDate });
+    setTempProfile({ 
+      username: profile.username, 
+      bio: profile.bio,
+      extendedBio: profile.extendedBio || '',
+      websiteUrl: profile.websiteUrl || '',
+    });
     setIsProfileModalOpen(true);
   };
 
   const handleProfileSave = () => {
-    setProfile(prev => ({ ...prev, username: tempProfile.username, joinDate: tempProfile.joinDate }));
+    setProfile(prev => ({ 
+        ...prev, 
+        username: tempProfile.username, 
+        bio: tempProfile.bio,
+        extendedBio: tempProfile.extendedBio,
+        websiteUrl: tempProfile.websiteUrl
+    }));
     setIsProfileModalOpen(false);
+    toast({title: "Sovereign profile synced."});
   };
-
   
-  // --- SCROLL HANDLING ---
-  const scrollTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
   useEffect(() => {
-    if (!isConnected) return;
-
+    lastScrollY.current = window.scrollY;
     const handleScroll = () => {
-      const isAtTop = window.scrollY < 100;
-      const isAtBottom = window.innerHeight + window.scrollY >= document.body.offsetHeight - 10;
-
-      if (isAtTop || isAtBottom) {
-        setIsScrolling(false);
-        if (scrollTimeoutRef.current) {
-          clearTimeout(scrollTimeoutRef.current);
-        }
+      const currentScrollY = window.scrollY;
+      if (currentScrollY < 100) {
+        setIsNavVisible(true);
+        scrollUpCount.current = 0;
+        lastScrollY.current = currentScrollY;
         return;
       }
-      
-      setIsScrolling(true); // Hide bars while scrolling
-      if (scrollTimeoutRef.current) {
-        clearTimeout(scrollTimeoutRef.current);
+      if (currentScrollY > lastScrollY.current) {
+        setIsNavVisible(false);
+        scrollUpCount.current = 0;
+      } else {
+        scrollUpCount.current += 1;
+        if (scrollUpCount.current >= 2) {
+          setIsNavVisible(true);
+        }
       }
-
-      scrollTimeoutRef.current = setTimeout(() => {
-        setIsScrolling(false); // Show bars after scrolling stops
-      }, 300); // 300ms of inactivity
+      lastScrollY.current = currentScrollY;
     };
 
     window.addEventListener('scroll', handleScroll, { passive: true });
-    return () => {
-      window.removeEventListener('scroll', handleScroll);
-      if (scrollTimeoutRef.current) {
-        clearTimeout(scrollTimeoutRef.current);
-      }
-    };
-  }, [isConnected]);
-  
+    return () => window.removeEventListener('scroll', handleScroll);
+  }, [isHomeView]);
 
-  // --- RECURSIVE FEED UPDATER ---
-  const updateItemInFeed = (items: any[], itemId: number, updateFn: (item: any) => any): [any[], boolean] => {
+  const updateItemInFeed = (items: any[], itemId: number | string, updateFn: (item: any) => any): [any[], boolean] => {
     let itemFound = false;
     const updatedItems = items.map(item => {
         if (item.id === itemId) {
@@ -692,163 +372,62 @@ export default function VibesphereApp() {
                 return { ...item, comments: updatedComments };
             }
         }
-        if (item.quotedPost) {
-          const [updatedQuotedPost, quotedFound] = updateItemInFeed([item.quotedPost], itemId, updateFn);
-          if (quotedFound) {
-            itemFound = true;
-            return { ...item, quotedPost: updatedQuotedPost[0] };
-          }
-        }
         return item;
     });
     return [updatedItems, itemFound];
   };
 
-  // --- SOCIAL ACTIONS ---
-  const handleSendComment = (postId: number) => {
+  const handleSendComment = (postId: number, parentId: number | null) => {
     if (commentText.trim() === "") return;
-
+    
     const newComment = {
-        id: Date.now(),
-        userId: profile.handle,
-        username: profile.username,
-        handle: profile.handle,
-        avatar: profile.avatar,
-        time: 'now',
-        text: commentText.trim(),
-        commentCount: 0,
-        repostCount: 0,
-        likeCount: 0,
-        comments: [],
+      id: Date.now(),
+      text: commentText.trim(),
+      time: 'now',
+      handle: profile.handle,
+      username: profile.username,
+      avatar: profile.avatar,
+      themeColor: profile.themeColor,
+      extendedBio: profile.extendedBio,
+      websiteUrl: profile.websiteUrl,
+      likeCount: 0,
+      commentCount: 0,
+      comments: [],
+      parent_id: parentId,
+      pharos_address: profile.pharos_address,
     };
 
     const [updatedFeed, itemFound] = updateItemInFeed(feed, postId, (item) => ({
-        ...item,
-        comments: [newComment, ...(item.comments || [])],
-        commentCount: (item.commentCount || 0) + 1,
+      ...item,
+      commentCount: item.commentCount + 1,
+      comments: parentId 
+        ? item.comments // In a real scenario, you'd recursively find the parent comment to update
+        : [newComment, ...item.comments]
     }));
-
-    if (itemFound) {
+    
+    if(itemFound) {
         setFeed(updatedFeed);
-        saveFeedToStorage(updatedFeed);
-        setCommentText("");
-        
-        if (focusedPost && focusedPost.id === postId) {
-            const newFocusedPost = {
-                ...focusedPost,
-                comments: [newComment, ...(focusedPost.comments || [])],
-                commentCount: (focusedPost.commentCount || 0) + 1,
-            };
-            setViewStack(prev => {
-                const newStack = [...prev];
-                newStack[newStack.length - 1] = { ...newStack[newStack.length - 1], focusedPost: newFocusedPost };
-                return newStack;
-            });
-        }
-    } else {
-        toast({
-            variant: "destructive",
-            title: "vibration failed to sync. try again.",
-        });
     }
+
+    setCommentText("");
+    setReplyingTo(null);
+    toast({ title: "Reply sent" });
   };
 
-
-  const handleToggleLike = async (postId: number) => {
+  const handleToggleLike = (postId: number | string) => {
     const isLiked = likedPosts.includes(postId);
-    const originalLikedPosts = [...likedPosts];
-    const originalFeed = JSON.parse(JSON.stringify(feed)); // Deep copy for rollback
-
-    // Optimistic UI Update
-    const newLikedPosts = isLiked ? originalLikedPosts.filter(id => id !== postId) : [...originalLikedPosts, postId];
-    setLikedPosts(newLikedPosts);
-
+    setLikedPosts(prev => isLiked ? prev.filter(id => id !== postId) : [...prev, postId]);
+    
     const [updatedFeed, itemFound] = updateItemInFeed(feed, postId, (item) => ({
-        ...item,
-        likeCount: isLiked ? item.likeCount - 1 : item.likeCount + 1,
+      ...item,
+      likeCount: isLiked ? item.likeCount - 1 : item.likeCount + 1,
     }));
     
     if (itemFound) {
-        setFeed(updatedFeed);
-    }
-
-    try {
-        await new Promise(r => setTimeout(r, 300));
-        if (wallet?.address) {
-            saveFeedToStorage(updatedFeed);
-            safeLocalStorageSet(`vibesphere_likes_${wallet.address}`, JSON.stringify(newLikedPosts));
-        }
-    } catch (error) {
-        setLikedPosts(originalLikedPosts);
-        setFeed(originalFeed);
-        toast({
-            variant: "destructive",
-            title: "vibration failed to sync. try again.",
-        });
+      setFeed(updatedFeed);
     }
   };
 
-  const handleRepost = async (postId: number) => {
-    const originalFeed = JSON.parse(JSON.stringify(feed));
-    let originalPost: any = null;
-
-    const findItemRecursive = (items: any[], id: number): any => {
-      for (const item of items) {
-        if (item.id === id) return item;
-        if (item.comments && item.comments.length > 0) {
-          const found = findItemRecursive(item.comments, id);
-          if (found) return found;
-        }
-        if (item.quotedPost) {
-            const found = findItemRecursive([item.quotedPost], id);
-            if(found) return found;
-        }
-      }
-      return null;
-    };
-    originalPost = findItemRecursive(feed, postId);
-
-    if (!originalPost) {
-        toast({ variant: "destructive", title: "Vibe not found", description: "Could not find the original post to re-vibe." });
-        return;
-    }
-
-    const newPost = {
-        id: Date.now(),
-        userId: profile.handle,
-        username: profile.username,
-        handle: profile.handle,
-        avatar: profile.avatar,
-        time: 'now',
-        commentCount: 0,
-        repostCount: 0,
-        likeCount: 0,
-        text: '',
-        type: 'revibe',
-        quotedPost: originalPost,
-    };
-
-    const [feedWithUpdatedCount, itemFound] = updateItemInFeed(feed, postId, (item) => ({
-        ...item,
-        repostCount: item.repostCount + 1,
-    }));
-    
-    if (itemFound) {
-      const newFeed = [newPost, ...feedWithUpdatedCount];
-      setFeed(newFeed);
-      toast({ title: "vibe re-shared" });
-      try {
-          await new Promise(r => setTimeout(r, 300));
-          saveFeedToStorage(newFeed);
-      } catch (error) {
-          setFeed(originalFeed);
-          toast({ variant: "destructive", title: "vibration failed to sync. try again." });
-      }
-    } else {
-      toast({ variant: "destructive", title: "Vibe not found", description: "Could not find the original post to re-vibe." });
-    }
-  };
-  
   const handleOpenShareModal = (post: any) => {
     setPostToShare(post);
     setShowShareModal(true);
@@ -858,162 +437,49 @@ export default function VibesphereApp() {
     if (!postToShare) return;
     const postUrl = `${window.location.origin}/post/${postToShare.id}`;
     navigator.clipboard.writeText(postUrl);
-    toast({ title: "link copied" });
+    toast({ title: "Link copied" });
     setShowShareModal(false);
   };
 
-  const handleNativeShare = async () => {
-    if (!postToShare) return;
-    const postUrl = `${window.location.origin}/post/${postToShare.id}`;
-    if (navigator.share) {
-        try {
-            await navigator.share({
-                title: `Vibe from @${postToShare.handle}`,
-                text: postToShare.text,
-                url: postUrl,
-            });
-        } catch (error) {
-            // Error sharing
-        }
-    } else {
-        handleCopyLink();
-    }
+  const handleNativeShare = () => {
+    handleCopyLink();
     setShowShareModal(false);
   };
 
-  const handlePost = async () => {
-    if (!wallet || (!composerText.trim() && !mediaFile)) {
-      return;
-    }
+  const handlePost = () => {
+    if (!composerText.trim() && !mediaFile) return;
+
     setIsPosting(true);
-    toast({ title: "Broadcasting your vibe to the chain..." });
+    toast({ title: "Broadcasting your vibe..." });
 
-    try {
-      const provider = await wallet.getEthereumProvider();
-      const walletClient = createWalletClient({
-        chain: pharosTestnet,
-        transport: custom(provider),
-      });
-
-      const [account] = await walletClient.getAddresses();
-
-      const hash = await walletClient.writeContract({
-        address: postContractAddress as `0x${string}`,
-        abi: postContractAbi,
-        functionName: 'createPost',
-        args: [composerText],
-        account,
-      });
-
-      toast({
-        title: "Vibe broadcasted! Waiting for confirmation...",
-        description: `tx: ${hash.slice(0, 10)}...`,
-      });
-
-      await publicClient.waitForTransactionReceipt({ hash });
-
-      toast({
-        title: "Vibe confirmed on-chain! ✨",
-      });
-      
-      let newPost: any = {
-        id: Date.now(),
-        userId: profile.handle,
-        username: profile.username,
-        handle: profile.handle,
-        avatar: profile.avatar,
-        time: 'now',
-        commentCount: 0,
-        repostCount: 0,
-        likeCount: 0,
-        text: composerText,
-        media: null,
-        comments: [],
+    setTimeout(() => {
+      const newPost: any = {
+          id: Date.now(),
+          text: composerText,
+          time: 'now',
+          handle: profile.handle,
+          username: profile.username,
+          avatar: profile.avatar,
+          themeColor: profile.themeColor,
+          commentCount: 0,
+          repostCount: 0,
+          likeCount: 0,
+          comments: [],
+          media: mediaPreview ? { url: mediaPreview, type: mediaType } : null,
+          type: composerTab === 'artikel' ? 'article' : (mediaFile ? 'media' : 'tekt'),
+          title: composerTab === 'artikel' ? composerTitle : undefined
       };
 
-      if (composerTab === 'media' && mediaPreview) {
-        newPost.type = 'media';
-        newPost.media = { url: mediaPreview, type: mediaType };
-      } else if (composerTab === 'tekt') {
-        newPost.type = 'tekt';
-      } else if (composerTab === 'artikel') {
-        newPost.type = 'artikel';
-      }
-
-      const updatedFeed = [newPost, ...feed];
-      setFeed(updatedFeed);
-      saveFeedToStorage(updatedFeed);
-      
+      setFeed(prev => [newPost, ...prev]);
+      setIsPosting(false);
       setIsComposerOpen(false);
       resetComposer();
-
-    } catch (error: any) {
-      console.error("Failed to post vibe", error);
-      toast({
-        variant: "destructive",
-        title: "Vibe failed to broadcast",
-        description: error.shortMessage || "The network might be congested or the transaction was rejected.",
-      });
-    } finally {
-      setIsPosting(false);
-    }
-  };
-
-  const handleClaim = async () => {
-    if (!wallet || !claimInput || !isHandleAvailable) return;
-
-    setIsClaiming(true);
-    toast({
-      title: 'Registering on Pharos Network...',
-      description: 'Please confirm the transaction in your wallet.',
-    });
-
-    try {
-      const provider = await wallet.getEthereumProvider();
-      const walletClient = createWalletClient({
-        chain: pharosTestnet,
-        transport: custom(provider),
-      });
-      const [account] = await walletClient.getAddresses();
-
-      const hash = await walletClient.writeContract({
-        address: identityContractAddress as `0x${string}`,
-        abi: identityContractAbi,
-        functionName: 'mintHandle',
-        args: [claimInput],
-        account,
-      });
-
-      toast({
-        title: 'Transaction sent, awaiting confirmation...',
-        description: `tx: ${hash.slice(0, 10)}...`,
-      });
-
-      await publicClient.waitForTransactionReceipt({ hash });
-
-      toast({
-        title: 'Sovereign Identity Claimed! ✨',
-        description: `Welcome, @${claimInput}.vibes`,
-      });
-      
-      // Refetch handle to update UI
-      await fetchUserHandle();
-      setClaimInput('');
-      setIsHandleAvailable(null);
-
-    } catch (error: any) {
-      console.error("Failed to claim handle", error);
-      toast({
-        variant: "destructive",
-        title: "Failed to claim handle",
-        description: error.shortMessage || "The network might be congested or the transaction was rejected.",
-      });
-    } finally {
-      setIsClaiming(false);
-    }
+      toast({ title: "Vibe is live!" });
+    }, 1000);
   };
   
   const resetComposer = () => {
+    setComposerTitle('');
     setComposerText('');
     setMediaFile(null);
     setMediaPreview(null);
@@ -1039,1945 +505,499 @@ export default function VibesphereApp() {
   };
 
   const getPostAuraColor = (post: any) => {
-    if (!post || !post.avatar) return '262 100% 70%';
-    if (post.handle === profile.handle) {
-      return profile.themeColor;
-    }
-    try {
-      const url = new URL(post.avatar);
-      const bgColorHex = url.searchParams.get('backgroundColor');
-      if (bgColorHex) {
-        const rgb = hexToRgb(bgColorHex);
-        if (rgb) {
-          let [h, s, l] = rgbToHsl(...rgb);
-          s = Math.min(1, s * 1.5);
-          l = Math.max(0.55, Math.min(0.75, l));
-          return `${h.toFixed(0)} ${(s * 100).toFixed(0)}% ${(l * 100).toFixed(0)}%`;
-        }
-      }
-      return '262 100% 70%';
-    } catch(e) {
-      return '262 100% 70%';
-    }
+    return post?.themeColor || '262 100% 70%';
   };
-
-    const handleSendInboxMessage = () => {
-    if (!inboxInput.trim()) return;
-    const newMessage = {
+  
+  const handleSendInboxMessage = () => {
+    if (!inboxInput.trim() || !conversationWith) return;
+    
+    const optimisticMessage = {
       id: Date.now(),
       from: profile.handle,
       text: inboxInput.trim(),
       time: 'now',
       avatar: profile.avatar,
       self: true,
+      themeColor: profile.themeColor
     };
-    setInboxMessages(prev => [...prev, newMessage]);
+    setActiveConversationMessages(prev => [...prev, optimisticMessage]);
     setInboxInput('');
+    toast({title: "Message sent (simulated)"});
   };
 
-
   const profileToShow = (activeTab === 'profile' && !viewingProfile) 
-      ? profile 
+      ? profile
       : (activeTab === 'user-profile' && viewingProfile) 
-      ? viewingProfile 
+      ? viewingProfile
       : null;
 
   let feedForProfileTab: any[] = [];
   if (profileToShow) {
       switch (profileTab) {
-          case 'vibe':
+          case 'echo':
               feedForProfileTab = feed.filter(item => item.handle === profileToShow.handle && item.type !== 'revibe');
               break;
-          case 'revibe':
+          case 'r-echo':
               feedForProfileTab = feed.filter(item => item.handle === profileToShow.handle && item.type === 'revibe');
               break;
-          case 'like':
-              if (profileToShow.handle === profile.handle) {
-                  // This should find all items, even nested ones. A simple filter is not enough.
-                  const likedFeed: any[] = [];
-                  const findLikedRecursive = (items: any[]) => {
-                      for (const item of items) {
-                          if (likedPosts.includes(item.id)) {
-                              likedFeed.push(item);
-                          }
-                          if (item.comments && item.comments.length > 0) {
-                              findLikedRecursive(item.comments);
-                          }
-                           if (item.quotedPost) {
-                              findLikedRecursive([item.quotedPost]);
-                          }
-                      }
-                  }
-                  findLikedRecursive(feed);
-                  feedForProfileTab = likedFeed;
-              } else {
-                  feedForProfileTab = [];
-              }
+          case 'vibes':
+               feedForProfileTab = feed.filter(item => likedPosts.includes(item.id));
               break;
       }
   }
 
-  const bookmarkedFeed: any[] = [];
-  const findBookmarkedRecursive = (items: any[]) => {
-      for (const item of items) {
-          if (bookmarkedPosts.includes(item.id)) {
-              bookmarkedFeed.push(item);
-          }
-          if (item.comments && item.comments.length > 0) {
-              findBookmarkedRecursive(item.comments);
-          }
-          if (item.quotedPost) {
-            findBookmarkedRecursive([item.quotedPost]);
-          }
-      }
-  };
-  findBookmarkedRecursive(feed);
+  const bookmarkedFeed = feed.filter(item => bookmarkedPosts.includes(item.id));
 
-
-  const displayedFeed = activeTab === 'bookmarks'
+  const displayedFeed = searchQuery.trim()
+    ? searchResults
+    : activeTab === 'bookmarks'
     ? bookmarkedFeed
     : profileToShow
     ? feedForProfileTab
     : feed;
   
-  
-  if (!ready) {
-    return null; // or a loading spinner
-  }
-
   const isSubView = viewStack.length > 1;
-  const isHomeView = activeTab === 'home' && !focusedPost && !viewingProfile;
 
   let currentAuraColor = profile.themeColor;
   if (focusedPost) {
-      const postOrComment = focusedPost.quotedPost ? focusedPost.quotedPost : focusedPost;
-      currentAuraColor = getPostAuraColor(postOrComment);
+      currentAuraColor = getPostAuraColor(focusedPost);
   } else if (viewingProfile) {
-      currentAuraColor = getPostAuraColor({avatar: viewingProfile.avatar, handle: viewingProfile.handle});
-  } else if (activeTab !== 'home' && activeTab !== 'bookmarks') {
-      currentAuraColor = profile.themeColor;
+      currentAuraColor = viewingProfile.themeColor || '262 100% 70%';
   }
   
   const isFocusedPostBookmarked = focusedPost ? bookmarkedPosts.includes(focusedPost.id) : false;
   const isFocusedPostLiked = focusedPost ? likedPosts.includes(focusedPost.id) : false;
 
-
-  const headerStyle = focusedPost ? { borderBottom: `1px solid hsla(${currentAuraColor.replace(/ /g, ',')}, 0.4)` } : {};
-
-  if (!isAuthorized) {
+  const Linkify: React.FC<{ text: string; className?: string; linkClassName?: string }> = ({ text, className, linkClassName }) => {
+    if (!text) return null;
+    const urlRegex = /(\b(https?|ftp|file):\/\/[-A-Z0-9+&@#\/%?=~_|!:,.;]*[-A-Z0-9+&@#\/%=~_|])/ig;
+    const parts = text.split(urlRegex);
     return (
-        <div className="flex items-center justify-center min-h-screen bg-[#050505]">
-          <motion.div
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.5 }}
-            className="w-full max-w-sm mx-auto flex flex-col items-center justify-center p-8 text-center"
-          >
-            <h2 className="text-5xl font-black italic lowercase tracking-tighter mb-4 animate-pulse-glow" style={{color: 'hsl(var(--primary))'}}>
-              vibesphere
-            </h2>
-            <p className="text-[11px] font-mono text-slate-500 mb-12">
-              invite only. prove your sovereignty.
-            </p>
+      <p className={cn("whitespace-normal break-words text-left", className)}>
+        {parts.map((part, i) => {
+          if (part && part.match(urlRegex)) {
+            return (
+              <a key={i} href={part} target="_blank" rel="noopener noreferrer" className={cn("text-primary hover:underline", linkClassName)} style={{ textShadow: '0 0 8px rgba(var(--primary-glow), 0.8)' }} onClick={(e) => e.stopPropagation()}>
+                {part}
+              </a>
+            );
+          }
+          return <React.Fragment key={i}>{part}</React.Fragment>;
+        })}
+      </p>
+    );
+  };
 
-            <div className="w-full flex flex-col gap-4">
-              <input
-                type="text"
-                placeholder="ENTER INVITE CODE"
-                value={inviteCode}
-                onChange={(e) => setInviteCode(e.target.value)}
-                onKeyDown={(e) => e.key === 'Enter' && handleInviteSubmit()}
-                className="w-full h-14 text-center bg-white/5 border border-primary/30 rounded-xl py-2 px-4 text-sm font-mono uppercase tracking-[0.2em] focus:outline-none focus:border-primary transition-all"
-              />
-              <button
-                onClick={handleInviteSubmit}
-                className="w-full h-14 flex items-center justify-center py-4 rounded-xl bg-gradient-to-r from-purple-600 to-amber-500 text-white hover:shadow-[0_0_30px_rgba(245,158,11,0.4)] transition-all"
-              >
-                <span className="text-xs font-bold uppercase tracking-[0.2em]">
-                  Enter
-                </span>
-              </button>
-              {authError && <p className="text-red-400 text-xs font-mono mt-4">{authError}</p>}
-            </div>
-            
-            <div className="mt-12 p-6 rounded-3xl bg-white/[0.02] border border-white/5">
-                <p className="text-[9px] font-mono text-slate-600 text-center leading-normal lowercase">
-                  *vibesphere is a decentralized social layer. your vibe is your key.
-                </p>
-            </div>
-          </motion.div>
+  const CommentItem: React.FC<{ comment: any; postId: number; level?: number; }> = ({ comment, postId, level = 0 }) => {
+    const commentAuraColor = getPostAuraColor(comment);
+    const isCommentFocused = focusedCommentId === comment.id;
+    const isReplying = replyingTo === comment.id;
+
+    return (
+        <div className={`mt-4 ${level > 0 ? "ml-4 border-l border-white/10 pl-4" : ""}`}>
+            <ResonanceCard key={comment.id} onClick={() => setFocusedCommentId(isCommentFocused ? null : comment.id)} style={{'--primary': commentAuraColor, '--primary-glow': commentAuraColor.replace(/ /g, ', ') } as React.CSSProperties}>
+                <div className="flex gap-3 items-start">
+                    <div onClick={(e) => { e.stopPropagation(); pushView({ tab: 'user-profile', viewingProfile: comment }); }} className="cursor-pointer group">
+                        <img src={comment.avatar} alt="commenter avatar" className="w-10 h-10 rounded-full border-2 object-cover transition-colors group-hover:border-primary/50" style={{borderColor: `hsl(${commentAuraColor})`}}/>
+                    </div>
+                    <div className="flex-1">
+                        <div onClick={(e) => { e.stopPropagation(); pushView({ tab: 'user-profile', viewingProfile: comment })}} className='flex items-center gap-2 group cursor-pointer'>
+                            <span className="text-sm font-bold group-hover:underline" style={{color: `hsl(${commentAuraColor})`}}>{comment.username}</span>
+                            <span className="text-xs text-slate-300 font-mono">@{comment.handle} &bull; {comment.time}</span>
+                        </div>
+                        <p className="text-base text-slate-200 leading-relaxed mt-1 font-light whitespace-pre-wrap">{comment.text}</p>
+                        <AnimatePresence>
+                            {isCommentFocused && (
+                                <motion.div initial={{ opacity: 0, height: 0, marginTop: 0 }} animate={{ opacity: 1, height: 'auto', marginTop: '8px' }} exit={{ opacity: 0, height: 0, marginTop: 0 }} className="flex items-center gap-4 text-primary">
+                                    <motion.button whileTap={{ scale: 1.2 }} onClick={(e) => { e.stopPropagation(); handleToggleLike(comment.id); }} className="flex items-center gap-1.5 text-xs hover:brightness-125" style={likedPosts.includes(comment.id) ? { color: `hsl(${commentAuraColor})` } : {color: 'hsl(var(--primary))'}} aria-label="Like comment">
+                                        <Sparkles size={14} fill={likedPosts.includes(comment.id) ? 'currentColor' : 'none'}/>
+                                        <span>{comment.likeCount}</span>
+                                    </motion.button>
+                                    <motion.button whileTap={{ scale: 1.2 }} onClick={(e) => { e.stopPropagation(); setReplyingTo(replyingTo === comment.id ? null : comment.id); setFocusedCommentId(null); }} className="flex items-center gap-1.5 text-xs hover:brightness-125" style={{color: 'hsl(var(--primary))'}} aria-label="Reply to comment">
+                                        <MessageSquare size={14}/>
+                                        <span>Reply</span>
+                                    </motion.button>
+                                </motion.div>
+                            )}
+                        </AnimatePresence>
+                    </div>
+                </div>
+            </ResonanceCard>
+            <AnimatePresence>
+            {isReplying && (
+                <motion.div initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -10 }} className="mt-2 ml-10">
+                    <div className="relative flex items-center">
+                        <textarea value={commentText} onChange={(e) => setCommentText(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && !e.shiftKey && (e.preventDefault(), handleSendComment(postId, comment.id))} placeholder={`reply to @${comment.handle}...`} className="w-full bg-transparent border-b border-white/10 pb-2 pl-2 pr-10 text-base font-light lowercase focus:outline-none focus:border-primary/50 transition-all text-slate-200 resize-none placeholder:text-slate-500" rows={1} autoFocus />
+                        <button onClick={() => handleSendComment(postId, comment.id)} disabled={!commentText.trim()} className={`absolute right-1 bottom-1 transition-colors ${commentText.trim() ? 'text-primary hover:text-primary/80' : 'text-slate-700'}`} aria-label="Send reply">
+                            <Send size={16} strokeWidth={2} />
+                        </button>
+                    </div>
+                </motion.div>
+            )}
+            </AnimatePresence>
+            {comment.comments && comment.comments.map((reply: any) => (
+                <CommentItem key={reply.id} comment={reply} postId={postId} level={level + 1} />
+            ))}
         </div>
     );
-  }
+  };
 
   return (
     <div className="min-h-screen bg-[#050505] text-white font-sans">
+      <AnimatePresence>
+        {isSubView && (
+            <motion.button
+              key="back-button-immersive"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{duration: 0.3, ease: "easeOut"}}
+              onClick={popView}
+              className="fixed top-6 left-6 p-2 hover:bg-white/10 rounded-full transition-colors z-[60]"
+              style={{ color: `hsl(${currentAuraColor})` }}
+              aria-label="Go back"
+            >
+              <ArrowLeft size={22} strokeWidth={1.5} />
+            </motion.button>
+        )}
+      </AnimatePresence>
+
+      <input type="file" ref={fileInputRef} onChange={handleProfileFileChange} style={{ display: 'none' }} accept="image/*" />
+      <input type="file" ref={mediaInputRef} onChange={handleMediaFileChange} style={{ display: 'none' }} accept="image/*,video/*" />
       
-      {!isConnected ? (
-        <div className="flex items-center justify-center min-h-screen">
-          <motion.div
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.2 }}
-            className="w-full max-w-sm mx-auto flex flex-col items-center justify-center p-8"
+      <AnimatePresence>
+        {isHomeView && (
+          <motion.header
+            initial={{ y: -100 }}
+            animate={{ y: isNavVisible ? 0 : -100 }}
+            exit={{ y: -100 }}
+            transition={{ duration: 0.5, ease: [0.4, 0, 0.2, 1] }}
+            className="fixed top-0 w-full p-6 flex justify-between items-center bg-black/40 backdrop-blur-2xl z-50 border-b"
+            style={isSubView ? { borderColor: `hsla(${currentAuraColor.replace(/ /g, ',')}, 0.4)` } : {borderColor: 'rgba(255,255,255,0.05)'} }
           >
-            <motion.div 
-              initial={{ opacity: 0, scale: 0.95 }}
-              animate={{ opacity: 1, scale: 1 }}
-              className="w-full flex flex-col items-center"
-            >
-              <div className="mb-12 relative">
-                <div className="absolute inset-0 bg-purple-500/20 blur-3xl rounded-full" />
-                <svg width="64" height="64" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" strokeWidth="1" className="text-white relative z-10">
-                  <path d="M20 12V8C20 6.89543 19.1046 6 18 6H4C2.89543 6 2 6.89543 2 8V16C2 17.1046 2.89543 18 4 18H18C19.1046 18 20 17.1046 20 16V14M20 12H17C15.8954 12 15 12.8954 15 14C15 15.1046 15.8954 16 17 16H20M20 12V14" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round"/>
-                </svg>
-              </div>
-
-              <h2 className="text-4xl font-black italic lowercase tracking-tighter mb-2" style={{color: 'hsl(var(--primary))'}}>
-                vibesphere
-              </h2>
-              <p className="text-[11px] font-mono text-slate-500 mb-12 text-center leading-relaxed">
-                connect your sovereignty. <br/> no email. no password. just vibe.
-              </p>
-
-              <div className="w-full flex flex-col gap-4">
-                  <button
-                    onClick={handleLogin}
-                    disabled={isLoggingIn}
-                    type="button"
-                    className="w-full h-14 flex items-center justify-center py-4 rounded-[2rem] bg-gradient-to-r from-purple-600 to-amber-500 text-white hover:shadow-[0_0_30px_rgba(245,158,11,0.4)] transition-all disabled:opacity-70"
-                  >
-                    {isLoggingIn ? (
-                      <span className="text-xs font-light lowercase tracking-widest">
-                        connecting...
-                      </span>
-                    ) : (
-                      <span className="text-xs font-bold uppercase tracking-[0.2em]">
-                        connect wallet
-                      </span>
-                    )}
-                  </button>
-              </div>
-
-              <div className="mt-12 p-6 rounded-3xl bg-white/[0.02] border border-white/5">
-                <p className="text-[9px] font-mono text-slate-600 text-center leading-normal lowercase">
-                  *vibesphere is a decentralized application. 100% on-chain & non-custodial.
-                </p>
-              </div>
-            </motion.div>
-          </motion.div>
-        </div>
-      ) : (
-      <>
-        <AnimatePresence>
-          {isSubView && (
-              <motion.button
-                key="back-button-immersive"
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                transition={{duration: 0.3, ease: "easeOut"}}
-                onClick={popView}
-                className="fixed top-6 left-6 p-2 hover:bg-white/10 rounded-full transition-colors z-[60]"
-                style={{ color: `hsl(${currentAuraColor})` }}
-              >
-                <ArrowLeft size={22} strokeWidth={1.5} />
-              </motion.button>
-          )}
-        </AnimatePresence>
-
-        <input type="file" ref={fileInputRef} onChange={handleProfileFileChange} style={{ display: 'none' }} accept="image/*" />
-        <input type="file" ref={mediaInputRef} onChange={handleMediaFileChange} style={{ display: 'none' }} accept="image/*,video/*" />
-        
-        {/* --- HEADER --- */}
-        <AnimatePresence>
-          {isHomeView && (
-            <motion.header
-              initial={{ y: -100 }}
-              animate={{ y: isScrolling ? -100 : 0 }}
-              exit={{ y: -100 }}
-              transition={{ duration: 0.3, ease: "easeInOut" }}
-              className="fixed top-0 w-full p-6 flex justify-between items-center bg-black/40 backdrop-blur-2xl z-50 border-b"
-              style={isSubView ? { borderColor: `hsla(${currentAuraColor.replace(/ /g, ',')}, 0.4)` } : {borderColor: 'rgba(255,255,255,0.05)'} }
-            >
-              <AnimatePresence mode="wait">
-                {isSubView && !isSearchOpen ? (
-                  <motion.button
-                    key="back-button"
-                    initial={{ opacity: 0 }}
-                    animate={{ opacity: 1 }}
-                    exit={{ opacity: 0 }}
-                    transition={{duration: 0.3, ease: "easeOut"}}
-                    onClick={popView}
-                    className="p-2 hover:bg-white/10 rounded-full transition-colors h-10 w-10 flex items-center justify-center"
-                    style={{ color: `hsl(${currentAuraColor})` }}
-                  >
-                    <ArrowLeft size={22} strokeWidth={1.5} />
-                  </motion.button>
-                ) : !isSearchOpen ? (
-                  <motion.button
-                    key="menu-button"
-                    initial={{ opacity: 0 }}
-                    animate={{ opacity: 1 }}
-                    exit={{ opacity: 0 }}
-                    onClick={() => setIsSidebarOpen(true)}
-                    className="p-2 hover:bg-white/10 rounded-full transition"
-                  >
-                    <Menu size={22} className="text-slate-400" />
-                  </motion.button>
-                ) : <div className='w-10 h-10'/>}
-              </AnimatePresence>
-
-              {/* title & search bar container */}
-              <div className="flex-1 flex justify-center px-4">
-                {isSearchOpen ? (
-                  <motion.div 
-                    initial={{ width: 0, opacity: 0 }}
-                    animate={{ width: "100%", opacity: 1 }}
-                    className="relative flex items-center w-full max-w-md"
-                  >
-                    <input 
-                      autoFocus
-                      value={searchQuery}
-                      onChange={(e) => setSearchQuery(e.target.value)}
-                      placeholder="search sovereign users..."
-                      className="w-full bg-white/5 border border-purple-500/30 rounded-full py-2 pl-10 pr-12 text-sm font-mono lowercase tracking-wider focus:outline-none focus:border-purple-500 transition-all"
-                    />
-                    <Search size={16} className="absolute left-4 text-purple-400" />
-                    
-                    <button 
-                      onClick={() => { setIsSearchOpen(false); setSearchQuery(""); }}
-                      className="absolute right-4 p-1 hover:bg-white/10 rounded-full transition-colors"
-                    >
-                      <X size={18} className="text-slate-400 hover:text-white" strokeWidth={1.5} />
-                    </button>
-                  </motion.div>
-                ) : (
-                  <motion.h1 
-                    initial={{ opacity: 0 }} animate={{ opacity: 1 }}
-                    className="text-sm font-black tracking-[0.3em] lowercase italic bg-gradient-to-r from-slate-400 via-white to-slate-400 bg-clip-text text-transparent"
-                  >
-                    vibes of sovereign
-                  </motion.h1>
-                )}
-              </div>
-
-              {/* search trigger icon */}
+            <AnimatePresence mode="wait">
               {!isSearchOpen ? (
-                <motion.button 
-                  initial={{ opacity: 0 }} animate={{ opacity: 1 }}
-                  onClick={() => setIsSearchOpen(true)} 
+                <motion.button
+                  key="menu-button"
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  exit={{ opacity: 0 }}
+                  onClick={() => setIsSidebarOpen(true)}
                   className="p-2 hover:bg-white/10 rounded-full transition"
+                  aria-label="Open menu"
                 >
-                  <Search size={22} className="text-slate-400" />
+                  <Menu size={22} className="text-slate-300" />
                 </motion.button>
               ) : <div className='w-10 h-10'/>}
-            </motion.header>
-          )}
-        </AnimatePresence>
+            </AnimatePresence>
 
-        {/* --- SIDEBAR --- */}
-        <AnimatePresence>
-          {isSidebarOpen && (
-            <>
-              <motion.div 
-                initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-                onClick={() => setIsSidebarOpen(false)}
-                className="fixed inset-0 bg-black/60 backdrop-blur-sm z-[90]"
-              />
-              <motion.div 
-                initial={{ x: '-100%' }} animate={{ x: 0 }} exit={{ x: '-100%' }}
-                transition={{ type: 'spring', stiffness: 300, damping: 30 }}
-                className="fixed inset-y-0 left-0 w-64 bg-[#050505] z-[100] border-r border-white/5 p-8 flex flex-col"
-                style={{'--primary': profile.themeColor, '--primary-glow': profile.themeColor.replace(/ /g, ', ') } as React.CSSProperties}
-              >
-                <div className="flex flex-col gap-6 mb-12">
-                   <button onClick={() => popView()} className="flex items-center gap-2 text-primary/80 hover:text-primary transition-colors duration-500">
-                    <ArrowLeft size={18} strokeWidth={1.5} />
-                    <span className="text-[10px] font-mono tracking-widest uppercase">back</span>
+            <div className="flex-1 flex justify-center px-4">
+              {isSearchOpen ? (
+                <motion.div initial={{ width: 0, opacity: 0 }} animate={{ width: "100%", opacity: 1 }} className="relative flex items-center w-full max-w-md">
+                  <input autoFocus value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} placeholder="search vibes, users, or the web..." className="w-full bg-white/5 border border-purple-500/30 rounded-full py-2 pl-10 pr-12 text-sm font-mono lowercase tracking-wider focus:outline-none focus:border-purple-500 transition-all"/>
+                  <Search size={16} className="absolute left-4 text-purple-400" />
+                  <button onClick={() => { setIsSearchOpen(false); setSearchQuery(""); }} className="absolute right-4 p-1 hover:bg-white/10 rounded-full transition-colors" aria-label="Close search">
+                    <X size={18} className="text-slate-300 hover:text-white" strokeWidth={1.5} />
                   </button>
-                  <h2 className="text-2xl font-black lowercase italic text-primary transition-colors duration-500 text-shadow-glow">vibesphere</h2>
-                </div>
-                <nav className="flex-1">
-                <div className="flex flex-col gap-4 mt-8">
-                    <button
-                      onClick={() => pushView({ tab: 'profile', viewingProfile: null, focusedPost: null })}
-                      className={`group relative flex w-full items-center gap-4 rounded-2xl border p-4 text-left transition-all duration-300
-                      ${activeTab === 'profile' && !viewingProfile
-                        ? 'border-primary/30 text-primary shadow-[0_0_10px_rgba(var(--primary-glow),0.2)]'
-                        : 'border-primary/20 text-primary/70 hover:border-primary/20 hover:text-primary'
-                      }`}
-                    >
-                      <div
-                        className={`absolute inset-0 rounded-2xl opacity-0 transition-opacity duration-300 group-hover:opacity-100 ${activeTab === 'profile' && !viewingProfile ? 'opacity-100' : ''}`}
-                        style={{ background: `radial-gradient(circle at center, hsla(var(--primary-glow), ${activeTab === 'profile' && !viewingProfile ? '0.15' : '0.1'}) 0%, transparent 70%)` }}
-                      />
+                </motion.div>
+              ) : (
+                <motion.h1 initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="text-sm font-black tracking-[0.3em] lowercase italic bg-gradient-to-r from-slate-300 via-white to-slate-300 bg-clip-text text-transparent">
+                  vibes of sovereign
+                </motion.h1>
+              )}
+            </div>
+
+            {!isSearchOpen ? (
+              <motion.button initial={{ opacity: 0 }} animate={{ opacity: 1 }} onClick={() => setIsSearchOpen(true)} className="p-2 hover:bg-white/10 rounded-full transition" aria-label="Open search">
+                <Search size={22} className="text-slate-300" />
+              </motion.button>
+            ) : <div className='w-10 h-10'/>}
+          </motion.header>
+        )}
+      </AnimatePresence>
+
+      <AnimatePresence>
+        {isSidebarOpen && (
+          <>
+            <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => setIsSidebarOpen(false)} className="fixed inset-0 bg-black/60 backdrop-blur-sm z-[90]"/>
+            <motion.div initial={{ x: '-100%' }} animate={{ x: 0 }} exit={{ x: '-100%' }} transition={{ type: 'spring', stiffness: 300, damping: 30 }} className="fixed inset-y-0 left-0 w-64 bg-[#050505] z-[100] border-r border-white/5 p-8 flex flex-col" style={{'--primary': profile.themeColor, '--primary-glow': profile.themeColor.replace(/ /g, ', ') } as React.CSSProperties}>
+              <div className="flex flex-col gap-6 mb-12">
+                 <button onClick={() => popView()} className="flex items-center gap-2 text-primary/80 hover:text-primary transition-colors duration-500">
+                  <ArrowLeft size={18} strokeWidth={1.5} />
+                  <span className="text-[10px] font-mono tracking-widest uppercase">back</span>
+                </button>
+                <h2 className="text-2xl font-black lowercase italic text-primary transition-colors duration-500 text-shadow-glow">vibesphere</h2>
+              </div>
+              <nav className="flex-1">
+              <div className="flex flex-col gap-4 mt-8">
+                  <button onClick={() => pushView({ tab: 'profile' })} className={`group relative flex w-full items-center gap-4 rounded-2xl border p-4 text-left transition-all duration-300 ${activeTab === 'profile' ? 'border-primary/30 text-primary shadow-[0_0_10px_rgba(var(--primary-glow),0.2)]' : 'border-primary/20 text-primary/70 hover:border-primary/20 hover:text-primary'}`}>
+                    <div className={`absolute inset-0 rounded-2xl opacity-0 transition-opacity duration-300 group-hover:opacity-100 ${activeTab === 'profile' ? 'opacity-100' : ''}`} style={{ background: `radial-gradient(circle at center, hsla(var(--primary-glow), ${activeTab === 'profile' ? '0.15' : '0.1'}) 0%, transparent 70%)` }}/>
+                    <div className="relative flex items-center gap-4">
+                      <User size={20} strokeWidth={1.5} className={`${activeTab === 'profile' ? 'drop-shadow-[0_0_3px_hsl(var(--primary-glow))]' : ''}`} />
+                      <span className={`text-xl font-bold tracking-widest lowercase ${activeTab === 'profile' ? 'text-shadow-glow' : ''}`} style={{color: `hsl(${profile.themeColor})`}}>profile</span>
+                    </div>
+                  </button>
+                  <button onClick={() => pushView({ tab: 'bookmarks' })} className={`group relative flex w-full items-center gap-4 rounded-2xl border p-4 text-left transition-all duration-300 ${activeTab === 'bookmarks' ? 'border-primary/30 text-primary shadow-[0_0_10px_rgba(var(--primary-glow),0.2)]' : 'border-primary/20 text-primary/70 hover:border-primary/20 hover:text-primary'}`}>
+                      <div className={`absolute inset-0 rounded-2xl opacity-0 transition-opacity duration-300 group-hover:opacity-100 ${activeTab === 'bookmarks' ? 'opacity-100' : ''}`} style={{ background: `radial-gradient(circle at center, hsla(var(--primary-glow), ${activeTab === 'bookmarks' ? '0.15' : '0.1'}) 0%, transparent 70%)` }}/>
                       <div className="relative flex items-center gap-4">
-                        <User size={20} strokeWidth={1.5} className={`${activeTab === 'profile' && !viewingProfile ? 'drop-shadow-[0_0_3px_hsl(var(--primary-glow))]' : ''}`} />
-                        <span className={`text-xl font-bold tracking-widest lowercase ${activeTab === 'profile' && !viewingProfile ? 'text-shadow-glow' : ''}`} style={{color: `hsl(${profile.themeColor})`}}>profile</span>
+                          <Bookmark size={20} strokeWidth={1.5} className={`${activeTab === 'bookmarks' ? 'drop-shadow-[0_0_3px_hsl(var(--primary-glow))]' : ''}`} />
+                          <span className={`text-xl font-bold tracking-widest lowercase ${activeTab === 'bookmarks' ? 'text-shadow-glow' : ''}`}>bookmark</span>
                       </div>
-                    </button>
-                    
-                    <button
-                      onClick={() => pushView({ tab: 'bookmarks', viewingProfile: null, focusedPost: null })}
-                      className={`group relative flex w-full items-center gap-4 rounded-2xl border p-4 text-left transition-all duration-300
-                      ${activeTab === 'bookmarks'
-                        ? 'border-primary/30 text-primary shadow-[0_0_10px_rgba(var(--primary-glow),0.2)]'
-                        : 'border-primary/20 text-primary/70 hover:border-primary/20 hover:text-primary'
-                      }`}
-                    >
-                        <div
-                            className={`absolute inset-0 rounded-2xl opacity-0 transition-opacity duration-300 group-hover:opacity-100 ${activeTab === 'bookmarks' ? 'opacity-100' : ''}`}
-                            style={{ background: `radial-gradient(circle at center, hsla(var(--primary-glow), ${activeTab === 'bookmarks' ? '0.15' : '0.1'}) 0%, transparent 70%)` }}
-                        />
-                        <div className="relative flex items-center gap-4">
-                            <Bookmark size={20} strokeWidth={1.5} className={`${activeTab === 'bookmarks' ? 'drop-shadow-[0_0_3px_hsl(var(--primary-glow))]' : ''}`} />
-                            <span className={`text-xl font-bold tracking-widest lowercase ${activeTab === 'bookmarks' ? 'text-shadow-glow' : ''}`}>bookmark</span>
-                        </div>
-                    </button>
-                    
-                    <button
-                        onClick={() => pushView({ tab: 'notifications', viewingProfile: null, focusedPost: null })}
-                        className={`group relative flex w-full items-center gap-4 rounded-2xl border p-4 text-left transition-all duration-300
-                        ${activeTab === 'notifications'
-                            ? 'border-primary/30 text-primary shadow-[0_0_10px_rgba(var(--primary-glow),0.2)]'
-                            : 'border-primary/20 text-primary/70 hover:border-primary/20 hover:text-primary'
-                        }`}
-                        >
-                        <div
-                            className={`absolute inset-0 rounded-2xl opacity-0 transition-opacity duration-300 group-hover:opacity-100 ${activeTab === 'notifications' ? 'opacity-100' : ''}`}
-                            style={{ background: `radial-gradient(circle at center, hsla(var(--primary-glow), ${activeTab === 'notifications' ? '0.15' : '0.1'}) 0%, transparent 70%)` }}
-                        />
-                        <div className="relative flex items-center gap-4">
-                            <div className="relative">
-                                <Bell size={20} strokeWidth={1.5} className={`${activeTab === 'notifications' ? 'drop-shadow-[0_0_3px_hsl(var(--primary-glow))]' : ''}`} />
-                                <span className="absolute top-0 right-0 block h-2 w-2 rounded-full bg-primary ring-2 ring-[#050505] shadow-[0_0_8px_1px_hsl(var(--primary))] transition-all duration-500" />
-                            </div>
-                            <span className={`text-lg font-bold tracking-widest lowercase ${activeTab === 'notifications' ? 'text-shadow-glow' : ''}`}>notifications</span>
-                        </div>
-                    </button>
-
-                    <button
-                        onClick={() => pushView({ tab: 'defi', viewingProfile: null, focusedPost: null })}
-                        className={`group relative flex w-full items-center gap-4 rounded-2xl border p-4 text-left transition-all duration-300
-                        ${activeTab === 'defi'
-                            ? 'border-primary/30 text-primary shadow-[0_0_10px_rgba(var(--primary-glow),0.2)]'
-                            : 'border-primary/20 text-primary/70 hover:border-primary/20 hover:text-primary'
-                        }`}
-                        >
-                        <div
-                            className={`absolute inset-0 rounded-2xl opacity-0 transition-opacity duration-300 group-hover:opacity-100 ${activeTab === 'defi' ? 'opacity-100' : ''}`}
-                            style={{ background: `radial-gradient(circle at center, hsla(var(--primary-glow), ${activeTab === 'defi' ? '0.15' : '0.1'}) 0%, transparent 70%)` }}
-                        />
-                        <div className="relative flex items-center gap-4">
-                            <DollarSign size={20} strokeWidth={1.5} className={`${activeTab === 'defi' ? 'drop-shadow-[0_0_3px_hsl(var(--primary-glow))]' : ''}`} />
-                            <span className={`text-xl font-bold tracking-widest lowercase ${activeTab === 'defi' ? 'text-shadow-glow' : ''}`}>defi</span>
-                        </div>
-                    </button>
-                    
-                    <button
-                        onClick={() => pushView({ tab: 'swap', viewingProfile: null, focusedPost: null })}
-                        className={`group relative flex w-full items-center gap-4 rounded-2xl border p-4 text-left transition-all duration-300
-                        ${activeTab === 'swap'
-                            ? 'border-primary/30 text-primary shadow-[0_0_10px_rgba(var(--primary-glow),0.2)]'
-                            : 'border-primary/20 text-primary/70 hover:border-primary/20 hover:text-primary'
-                        }`}
-                        >
-                        <div
-                            className={`absolute inset-0 rounded-2xl opacity-0 transition-opacity duration-300 group-hover:opacity-100 ${activeTab === 'swap' ? 'opacity-100' : ''}`}
-                            style={{ background: `radial-gradient(circle at center, hsla(var(--primary-glow), ${activeTab === 'swap' ? '0.15' : '0.1'}) 0%, transparent 70%)` }}
-                        />
-                        <div className="relative flex items-center gap-4">
-                            <Repeat size={20} strokeWidth={1.5} className={`${activeTab === 'swap' ? 'drop-shadow-[0_0_3px_hsl(var(--primary-glow))]' : ''}`} />
-                            <span className={`text-xl font-bold tracking-widest lowercase ${activeTab === 'swap' ? 'text-shadow-glow' : ''}`}>swap</span>
-                        </div>
-                    </button>
-                    
-                    <button
-                        onClick={() => pushView({ tab: 'settings', viewingProfile: null, focusedPost: null })}
-                        className={`group relative flex w-full items-center gap-4 rounded-2xl border p-4 text-left transition-all duration-300
-                        ${activeTab === 'settings'
-                            ? 'border-primary/30 text-primary shadow-[0_0_10px_rgba(var(--primary-glow),0.2)]'
-                            : 'border-primary/20 text-primary/70 hover:border-primary/20 hover:text-primary'
-                        }`}
-                        >
-                        <div
-                            className={`absolute inset-0 rounded-2xl opacity-0 transition-opacity duration-300 group-hover:opacity-100 ${activeTab === 'settings' ? 'opacity-100' : ''}`}
-                            style={{ background: `radial-gradient(circle at center, hsla(var(--primary-glow), ${activeTab === 'settings' ? '0.15' : '0.1'}) 0%, transparent 70%)` }}
-                        />
-                        <div className="relative flex items-center gap-4">
-                            <Settings size={20} strokeWidth={1.5} className={`${activeTab === 'settings' ? 'drop-shadow-[0_0_3px_hsl(var(--primary-glow))]' : ''}`} />
-                            <span className={`text-xl font-bold tracking-widest lowercase ${activeTab === 'settings' ? 'text-shadow-glow' : ''}`}>settings</span>
-                        </div>
-                    </button>
-                  </div>
-                </nav>
-                <div className="mt-auto pt-6 border-t border-white/5">
-                  <div className="mb-6">
-                    <button onClick={disconnectWallet} className="flex w-full items-center justify-center gap-4 text-red-500/60 hover:text-red-500 transition py-3 rounded-lg hover:bg-red-500/10">
-                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" stroke="currentColor" strokeWidth="1.5">
-                        <path d="M15 3H19C19.5304 3 20.0391 3.21071 20.4142 3.58579C20.7893 3.96086 21 4.46957 21 5V19C21 19.5304 20.7893 20.0391 20.4142 20.4142C20.0391 20.7893 19.5304 21 19 21H15M10 17L15 12L10 7M15 12H3" strokeLinecap="round" strokeLinejoin="round"/>
-                      </svg>
-                      <span className="text-[11px] font-mono font-light lowercase tracking-widest">logout</span>
-                    </button>
-                  </div>
-                  <div className="flex items-center gap-3 px-2">
-                    <img src={profile.avatar} alt="User Avatar" className="w-10 h-10 rounded-full border-2 border-primary/50 object-cover transition-colors duration-500" />
-                    <div>
-                      <p className="font-bold text-sm" style={{ color: `hsl(${profile.themeColor})` }}>{profile.username}</p>
-                      <p className="text-xs text-slate-400 font-mono">@{profile.handle}</p>
-                    </div>
-                  </div>
-                </div>
-              </motion.div>
-            </>
-          )}
-        </AnimatePresence>
-
-        {/* --- MAIN CONTENT --- */}
-        <main className={`w-full max-w-4xl mx-auto min-h-screen px-6 ${isSubView ? 'pt-20 pb-24' : 'pb-48 pt-28'}`}>
-          <AnimatePresence mode="wait">
-            {focusedPost ? (
-               <motion.div
-                key="detail"
-                initial={{ opacity: 0, y: 20 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -20 }}
-                transition={{ duration: 0.3, ease: 'easeOut' }}
-                className="relative"
-              >
-                 <div
-                    className="absolute inset-x-0 -top-20 h-96"
-                    style={{
-                      background: `radial-gradient(ellipse 50% 50% at 50% 0%, hsla(${currentAuraColor.replace(/ /g, ',')}, 0.2), transparent 70%)`
-                    }}
-                 />
-
-                <div className="relative pb-24">
-                  {parentPostForCommentView && (
-                      <div className="mb-4">
-                          <div className="flex gap-3 items-start opacity-70">
-                              <img src={parentPostForCommentView.avatar} alt="parent avatar" className="w-10 h-10 rounded-full border-2" style={{borderColor: `hsl(${getPostAuraColor(parentPostForCommentView)})`}}/>
-                              <div className="flex-1">
-                                  <div className='flex items-center gap-2'>
-                                      <span className="text-sm font-bold" style={{color: `hsl(${getPostAuraColor(parentPostForCommentView)})`}}>{parentPostForCommentView.username}</span>
-                                      <span className="text-xs text-slate-500 font-mono">@{parentPostForCommentView.handle} &bull; {parentPostForCommentView.time}</span>
-                                  </div>
-                                  <p className="text-base text-slate-300 leading-relaxed mt-1 font-light whitespace-pre-wrap">{parentPostForCommentView.text}</p>
-                              </div>
+                  </button>
+                  <button onClick={handleNotificationClick} className={`group relative flex w-full items-center gap-4 rounded-2xl border p-4 text-left transition-all duration-300 ${activeTab === 'notifications' ? 'border-primary/30 text-primary shadow-[0_0_10px_rgba(var(--primary-glow),0.2)]' : 'border-primary/20 text-primary/70 hover:border-primary/20 hover:text-primary'}`}>
+                      <div className={`absolute inset-0 rounded-2xl opacity-0 transition-opacity duration-300 group-hover:opacity-100 ${activeTab === 'notifications' ? 'opacity-100' : ''}`} style={{ background: `radial-gradient(circle at center, hsla(var(--primary-glow), ${activeTab === 'notifications' ? '0.15' : '0.1'}) 0%, transparent 70%)` }}/>
+                      <div className="relative flex items-center gap-4">
+                          <div className="relative">
+                              <Bell size={20} strokeWidth={1.5} className={`${activeTab === 'notifications' ? 'drop-shadow-[0_0_3px_hsl(var(--primary-glow))]' : ''}`} />
+                              {hasUnreadNotifications && (<span className="absolute top-0 right-0 block h-2 w-2 rounded-full bg-primary ring-2 ring-[#050505] shadow-[0_0_8px_1px_hsl(var(--primary))] transition-all duration-500" />)}
                           </div>
-                          <div className="ml-5 h-8 w-0.5 bg-white/10" />
+                          <span className={`text-lg font-bold tracking-widest lowercase ${activeTab === 'notifications' ? 'text-shadow-glow' : ''}`}>notifications</span>
                       </div>
-                  )}
-                  <div 
-                      className="relative"
-                      style={{'--primary': currentAuraColor, '--primary-glow': currentAuraColor.replace(/ /g, ', ') } as React.CSSProperties}
-                  >
-                      <div 
-                          onClick={(e) => { e.stopPropagation(); pushView({ tab: 'user-profile', viewingProfile: {username: focusedPost.username, handle: focusedPost.handle, avatar: focusedPost.avatar}, focusedPost: null })}}
-                          className="flex items-center gap-4 mb-4 cursor-pointer group"
-                      >
-                          <img src={focusedPost.avatar} alt="avatar" className="w-12 h-12 rounded-full border-2 transition-all group-hover:scale-105" style={{borderColor: `hsl(${currentAuraColor})`}} />
-                          <div>
-                            <div className="flex items-center gap-2">
-                              <h2 className="text-lg font-bold transition-colors group-hover:brightness-125" style={{color: `hsl(${currentAuraColor})`}}>{focusedPost.username}</h2>
-                            </div>
-                            <p className="text-sm font-mono text-slate-400">@{focusedPost.handle}</p>
-                          </div>
+                  </button>
+                  <button onClick={() => pushView({ tab: 'pharos-eco' })} className={`group relative flex w-full items-center gap-4 rounded-2xl border p-4 text-left transition-all duration-300 ${activeTab === 'pharos-eco' ? 'border-primary/30 text-primary shadow-[0_0_10px_rgba(var(--primary-glow),0.2)]' : 'border-primary/20 text-primary/70 hover:border-primary/20 hover:text-primary'}`}>
+                      <div className={`absolute inset-0 rounded-2xl opacity-0 transition-opacity duration-300 group-hover:opacity-100 ${activeTab === 'pharos-eco' ? 'opacity-100' : ''}`} style={{ background: `radial-gradient(circle at center, hsla(var(--primary-glow), ${activeTab === 'pharos-eco' ? '0.15' : '0.1'}) 0%, transparent 70%)` }}/>
+                      <div className="relative flex items-center gap-4">
+                          <Globe size={20} strokeWidth={1.5} className={`${activeTab === 'pharos-eco' ? 'drop-shadow-[0_0_3px_hsl(var(--primary-glow))]' : ''}`} />
+                          <span className={`text-xl font-bold tracking-widest lowercase ${activeTab === 'pharos-eco' ? 'text-shadow-glow' : ''}`}>pharos eco</span>
                       </div>
-
-                      <div className="p-4 rounded-2xl">
-                          {focusedPost.media && (
-                              <div className="mb-4 rounded-2xl overflow-hidden border border-white/10">
-                              {focusedPost.media.type === 'image' && <img src={focusedPost.media.url} alt="Post media" className="w-full h-auto" />}
-                              {focusedPost.media.type === 'video' && <video src={focusedPost.media.url} className="w-full h-auto" autoPlay muted loop playsInline />}
-                              </div>
-                          )}
-
-                          <p className={`text-slate-200 leading-relaxed font-light whitespace-pre-wrap ${
-                            focusedPost.type === 'artikel'
-                            ? 'text-base md:text-lg'
-                            : 'text-lg md:text-xl'
-                          }`}>{focusedPost.text}</p>
-                          
-                          <p className="text-xs font-mono text-slate-500 mt-6">{focusedPost.time}</p>
-                        </div>
-                        
-                        <div className="mt-4 pt-4 border-t" style={{borderColor: `hsla(${currentAuraColor.replace(/ /g, ',')}, 0.2)`}}>
-                          <div className="flex justify-between items-center px-2">
-                            <motion.button 
-                                whileTap={{ scale: 1.2 }}
-                                transition={{ duration: 0.1 }}
-                                onClick={(e) => { e.stopPropagation(); setIsCommentSectionVisible(prev => !prev); }}
-                                className={`group flex items-center gap-2 transition-all text-primary hover:brightness-125`}
-                              >
-                                <MessageSquare size={20} strokeWidth={1.5} />
-                                <span className="text-sm font-mono">{focusedPost.commentCount}</span>
-                              </motion.button>
-                            
-                              <motion.button
-                                whileTap={{ scale: 1.2 }}
-                                transition={{ duration: 0.1 }}
-                                onClick={(e) => {e.stopPropagation(); handleRepost(focusedPost.id)}} className="group flex items-center gap-2 text-primary hover:brightness-125 transition-all">
-                                <Repeat size={22} strokeWidth={1.5} />
-                                <span className="text-sm font-mono">{focusedPost.repostCount}</span>
-                              </motion.button>
-
-                              <motion.button
-                                whileTap={{ scale: 1.2 }}
-                                transition={{ duration: 0.1 }}
-                                onClick={(e) => {e.stopPropagation(); handleToggleLike(focusedPost.id)}} 
-                                className="group flex items-center gap-2 text-primary hover:brightness-125 transition-all"
-                                style={isFocusedPostLiked ? {
-                                    color: `hsl(${currentAuraColor})`,
-                                    filter: `drop-shadow(0 0 6px hsl(${currentAuraColor.replace(/ /g, ', ')}))`
-                                } : {}}
-                              >
-                                <Heart 
-                                    size={20} 
-                                    strokeWidth={1.5}
-                                    fill={isFocusedPostLiked ? 'currentColor' : 'none'} 
-                                />
-                                <span className="text-sm font-mono">{focusedPost.likeCount}</span>
-                              </motion.button>
-                            <motion.button
-                                whileTap={{ scale: 1.2 }}
-                                transition={{ duration: 0.1 }}
-                                onClick={(e) => { e.stopPropagation(); handleToggleBookmark(focusedPost.id); }}
-                                className={`group flex items-center gap-2 transition-all text-primary hover:brightness-125`}
-                              >
-                                <Bookmark 
-                                  size={20} 
-                                  strokeWidth={1.5} 
-                                  className="transition-all duration-300"
-                                  fill={isFocusedPostBookmarked ? 'currentColor' : 'none'}
-                                />
-                            </motion.button>
-                          </div>
-                        </div>
-
-                        <AnimatePresence>
-                        {isCommentSectionVisible && (
-                          <motion.div
-                            initial={{ opacity: 0, y: 10 }}
-                            animate={{ opacity: 1, y: 0 }}
-                            exit={{ opacity: 0, y: 10 }}
-                          >
-                            <h3 className="text-base font-bold lowercase tracking-widest text-slate-400 my-6">replies</h3>
-                            <div className="flex flex-col gap-6">
-                                {/* New Comment Input */}
-                                <div className="flex gap-3 items-start">
-                                    <img src={profile.avatar} alt="Your avatar" className="w-10 h-10 rounded-full border-2 object-cover" style={{borderColor: `hsl(${profile.themeColor})`}}/>
-                                    <div className="flex-1">
-                                        <div className="relative flex items-center">
-                                          <textarea 
-                                            value={commentText}
-                                            onChange={(e) => setCommentText(e.target.value.toLowerCase())}
-                                            onKeyDown={(e) => e.key === 'Enter' && !e.shiftKey && (e.preventDefault(), handleSendComment(focusedPost.id))}
-                                            placeholder="post your reply..."
-                                            className="w-full bg-transparent border-b border-white/10 pb-2 pl-2 pr-10 text-base font-light lowercase focus:outline-none focus:border-primary/50 transition-all text-slate-200 resize-none"
-                                            rows={1}
-                                          />
-                                          <button 
-                                            onClick={() => handleSendComment(focusedPost.id)}
-                                            disabled={!commentText.trim()}
-                                            className={`absolute right-1 bottom-1 transition-colors ${
-                                              commentText.trim() ? 'text-primary hover:text-primary/80' : 'text-slate-700'
-                                            }`}
-                                          >
-                                            <Send size={16} strokeWidth={2} />
-                                          </button>
-                                        </div>
-                                    </div>
-                                </div>
-                                
-                                {/* Vibe Thread */}
-                                {focusedPost.comments && focusedPost.comments.length > 0 ? (
-                                  focusedPost.comments.map(comment => {
-                                    const commentAuraColor = getPostAuraColor(comment);
-                                    const isCommentFocused = focusedCommentId === comment.id;
-
-                                    return (
-                                      <ResonanceCard 
-                                        key={comment.id}
-                                        onClick={() => setFocusedCommentId(isCommentFocused ? null : comment.id)}
-                                        style={{'--primary': commentAuraColor, '--primary-glow': commentAuraColor.replace(/ /g, ', ') } as React.CSSProperties}
-                                      >
-                                        <div className="flex gap-3 items-start">
-                                          <img src={comment.avatar} alt="commenter avatar" className="w-10 h-10 rounded-full border-2 object-cover" style={{borderColor: `hsl(${commentAuraColor})`}}/>
-                                          <div className="flex-1">
-                                              <div onClick={(e) => { e.stopPropagation(); pushView({ tab: 'user-profile', viewingProfile: {username: comment.username, handle: comment.handle, avatar: comment.avatar}, focusedPost: null })}} className='flex items-center gap-2 group'>
-                                                  <span className="text-sm font-bold group-hover:underline" style={{color: `hsl(${commentAuraColor})`}}>{comment.username}</span>
-                                                  <span className="text-xs text-slate-500 font-mono">@{comment.handle} &bull; {comment.time}</span>
-                                              </div>
-                                              <p className="text-base text-slate-300 leading-relaxed mt-1 font-light whitespace-pre-wrap">{comment.text}</p>
-                                                <AnimatePresence>
-                                                    {isCommentFocused && (
-                                                        <motion.div
-                                                            initial={{ opacity: 0, height: 0, marginTop: 0 }}
-                                                            animate={{ opacity: 1, height: 'auto', marginTop: '8px' }}
-                                                            exit={{ opacity: 0, height: 0, marginTop: 0 }}
-                                                            className="flex items-center gap-4 text-primary"
-                                                        >
-                                                            <motion.button
-                                                                whileTap={{ scale: 1.2 }}
-                                                                onClick={(e) => { e.stopPropagation(); handleToggleLike(comment.id); }}
-                                                                className="flex items-center gap-1.5 text-xs hover:brightness-125"
-                                                                style={likedPosts.includes(comment.id) ? { color: `hsl(${commentAuraColor})` } : {color: 'hsl(var(--primary))'}}
-                                                            >
-                                                                <Heart size={14} fill={likedPosts.includes(comment.id) ? 'currentColor' : 'none'}/>
-                                                                <span>{comment.likeCount}</span>
-                                                            </motion.button>
-                                                            <motion.button
-                                                                whileTap={{ scale: 1.2 }}
-                                                                onClick={(e) => { e.stopPropagation(); pushView({ focusedPost: comment }); }}
-                                                                className="flex items-center gap-1.5 text-xs hover:brightness-125"
-                                                                style={{color: 'hsl(var(--primary))'}}
-                                                            >
-                                                                <MessageSquare size={14}/>
-                                                                <span>Reply</span>
-                                                            </motion.button>
-                                                        </motion.div>
-                                                    )}
-                                                </AnimatePresence>
-                                          </div>
-                                        </div>
-                                      </ResonanceCard>
-                                    )
-                                  })
-                                ) : (
-                                  <div className="text-center py-8">
-                                      <p className="text-sm text-slate-500 font-mono">no replies yet.</p>
-                                  </div>
-                                )}
-                            </div>
-                          </motion.div>
-                        )}
-                        </AnimatePresence>
-                  </div>
-                </div>
-              </motion.div>
-            ) : (
-            <motion.div
-              key={activeTab + (viewingProfile?.handle || '')}
-              initial={{ opacity: 0, y: 20 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -20 }}
-              transition={{ duration: 0.2 }}
-            >
-              {activeTab === 'home' || activeTab === 'bookmarks' ? (
-                <motion.div 
-                  initial="hidden" animate="show"
-                  variants={{ show: { transition: { staggerChildren: 0.1 } } }}
-                  className="flex flex-col items-center gap-4"
-                >
-                  {displayedFeed.length === 0 && activeTab === 'bookmarks' && (
-                      <motion.div className="text-center py-20 flex flex-col items-center text-slate-500">
-                          <Bookmark size={32} strokeWidth={1.5} className="mb-6"/>
-                          <h2 className="text-xl font-light lowercase tracking-widest text-slate-300">
-                            no saved vibes
-                          </h2>
-                          <p className="text-sm font-mono mt-2">
-                            your saved posts will appear here.
-                          </p>
-                      </motion.div>
-                  )}
-                  {displayedFeed.map((item, index) => {
-                    const postAuraColor = getPostAuraColor(item.type === 'revibe' && item.quotedPost ? item.quotedPost : item);
-                    const cardStyle = { 
-                        '--primary': postAuraColor,
-                        '--primary-glow': postAuraColor.replace(/ /g, ', '),
-                    } as React.CSSProperties;
-                    const isBookmarked = bookmarkedPosts.includes(item.id);
-                    const isLiked = likedPosts.includes(item.id);
-                    const isExpanded = expandedPosts.includes(item.id);
-
-                    const handleCardClick = () => {
-                      if (item.type === 'revibe' && item.quotedPost) {
-                        pushView({ focusedPost: item.quotedPost });
-                      } else {
-                        pushView({ focusedPost: item });
-                      }
-                    };
-
-                    return (
-                      <ResonanceCard 
-                        key={`${item.id}-${index}`} 
-                        style={cardStyle}
-                      >
-                        {item.type === 'revibe' && (
-                            <div className="text-xs font-mono text-slate-400 mb-2 flex items-center gap-2" onClick={(e) => { e.stopPropagation(); pushView({ tab: 'user-profile', viewingProfile: {username: item.username, handle: item.handle, avatar: item.avatar}, focusedPost: null }); }}>
-                                <Repeat size={14} />
-                                <span>re-vibed by @{item.handle}</span>
-                            </div>
-                        )}
-                        <div onClick={handleCardClick} className="cursor-pointer">
-                            <div className="flex justify-between items-start mb-3">
-                              <div 
-                                onClick={(e) => { 
-                                    e.stopPropagation(); 
-                                    const userToView = item.type === 'revibe' && item.quotedPost ? item.quotedPost : item;
-                                    pushView({ tab: 'user-profile', viewingProfile: {username: userToView.username, handle: userToView.handle, avatar: userToView.avatar}, focusedPost: null });
-                                }}
-                                className="flex items-center gap-3 cursor-pointer group"
-                              >
-                                <div className="w-9 h-9 rounded-full border border-white/10 overflow-hidden group-hover:border-primary/50 transition-all">
-                                  <img src={(item.type === 'revibe' && item.quotedPost ? item.quotedPost : item).avatar} alt="avatar" className="w-full h-full object-cover bg-white/10" />
-                                </div>
-                                <div className="flex flex-col">
-                                  <div className="flex items-center gap-2">
-                                    <span className="text-sm font-bold transition-colors duration-500" style={{ color: `hsl(${postAuraColor})` }}>
-                                      {(item.type === 'revibe' && item.quotedPost ? item.quotedPost : item).username}
-                                    </span>
-                                    <div 
-                                        className="w-1.5 h-1.5 rounded-full bg-primary opacity-75 transition-colors duration-500 shadow-[0_0_8px_1px_hsl(var(--primary))]"
-                                    ></div>
-                                  </div>
-                                  <span className="text-[11px] text-slate-500 font-mono tracking-tighter">@{(item.type === 'revibe' && item.quotedPost ? item.quotedPost : item).handle} • {(item.type === 'revibe' && item.quotedPost ? item.quotedPost : item).time}</span>
-                                </div>
-                              </div>
-                              <button onClick={(e) => {e.stopPropagation(); handleOpenShareModal(item.type === 'revibe' && item.quotedPost ? item.quotedPost : item)}} className="group p-2 -mr-2 -mt-1">
-                                <Share2 size={16} className="text-primary/70 group-hover:text-white transition-colors duration-500" style={{strokeWidth: 1.5}}/>
-                              </button>
-                            </div>
-                            
-                            <div className="min-h-[40px] pl-12">
-                                {item.type === 'revibe' && item.quotedPost ? (
-                                    <div 
-                                        className="mt-2 p-3 rounded-2xl border" 
-                                        style={{ 
-                                            borderColor: `hsla(${getPostAuraColor(item.quotedPost).replace(/ /g, ',')}, 0.3)`,
-                                            '--primary': getPostAuraColor(item.quotedPost)
-                                        } as React.CSSProperties}
-                                    >
-                                        <div className="flex items-center gap-3 mb-2">
-                                            <img src={item.quotedPost.avatar} alt="avatar" className="w-6 h-6 rounded-full" />
-                                            <div>
-                                                <span className="text-sm font-bold" style={{ color: 'hsl(var(--primary))' }}>{item.quotedPost.username}</span>
-                                                <span className="text-xs text-slate-500 font-mono tracking-tighter"> @{item.quotedPost.handle} • {item.quotedPost.time}</span>
-                                            </div>
-                                        </div>
-                                        {item.quotedPost.media && (
-                                            <div className="mb-2 rounded-xl overflow-hidden border border-white/10">
-                                                {item.quotedPost.media.type === 'image' && <img src={item.quotedPost.media.url} alt="Post media" className="w-full h-auto" />}
-                                                {item.quotedPost.media.type === 'video' && <video src={item.quotedPost.media.url} className="w-full h-auto" autoPlay muted loop playsInline />}
-                                            </div>
-                                        )}
-                                        <p className="text-slate-300 text-sm leading-relaxed font-light whitespace-pre-wrap">{item.quotedPost.text}</p>
-                                    </div>
-                                ) : (
-                                    <div>
-                                      {item.media && (
-                                         <div className="mb-2 rounded-xl overflow-hidden border border-white/10">
-                                           {item.media.type === 'image' && <img src={item.media.url} alt="Post media" className="w-full h-auto" />}
-                                           {item.media.type === 'video' && <video src={item.media.url} className="w-full h-auto" autoPlay muted loop playsInline />}
-                                         </div>
-                                      )}
-                                       <div className="text-slate-200 text-base leading-relaxed font-light mb-2 whitespace-pre-wrap">
-                                            <p className={!isExpanded ? 'line-clamp-3' : ''}>{item.text}</p>
-                                            {item.text.length > 150 && !isExpanded && (
-                                                <button
-                                                    onClick={(e) => {
-                                                        e.stopPropagation();
-                                                        setExpandedPosts(prev => [...prev, item.id]);
-                                                    }}
-                                                    className="text-primary/80 hover:text-primary text-xs font-mono lowercase transition-colors"
-                                                >
-                                                    ... see more
-                                                </button>
-                                            )}
-                                        </div>
-                                    </div>
-                                )}
-                            </div>
-                        </div>
-
-                        <div className="flex justify-between items-center mt-3 pt-3 border-t pl-10" style={{borderColor: `hsla(${postAuraColor.replace(/ /g, ',')}, 0.2)`}}>
-                            <motion.button 
-                                whileTap={{ scale: 1.2 }}
-                                transition={{ duration: 0.1 }}
-                                onClick={(e) => {e.stopPropagation(); pushView({ focusedPost: item }); setTimeout(() => setIsCommentSectionVisible(true), 100); }} className="group flex items-center gap-2 text-primary/70 hover:text-primary transition-all p-2 rounded-full hover:bg-primary/10">
-                                <MessageSquare size={18} strokeWidth={1.5} />
-                                <span className="text-sm font-mono">{item.commentCount}</span>
-                            </motion.button>
-                            <motion.button 
-                                whileTap={{ scale: 1.2 }}
-                                transition={{ duration: 0.1 }}
-                                onClick={(e) => {e.stopPropagation(); handleRepost(item.id)}} className="group flex items-center gap-2 text-primary/70 hover:text-primary transition-all p-2 rounded-full hover:bg-primary/10">
-                                <Repeat size={20} strokeWidth={1.5} />
-                                <span className="text-sm font-mono">{item.repostCount}</span>
-                            </motion.button>
-                            <motion.button 
-                                whileTap={{ scale: 1.2 }}
-                                transition={{ duration: 0.1 }}
-                                onClick={(e) => {e.stopPropagation(); handleToggleLike(item.id)}}
-                                className="group flex items-center gap-2 text-primary/70 hover:text-primary transition-all p-2 rounded-full hover:bg-primary/10"
-                                style={isLiked ? {
-                                    color: `hsl(${postAuraColor})`,
-                                    filter: `drop-shadow(0 0 5px hsla(${postAuraColor.replace(/ /g, ',')}, 0.8))`
-                                } : {}}
-                            >
-                                <Heart 
-                                    size={18} 
-                                    strokeWidth={1.5}
-                                    fill={isLiked ? 'currentColor' : 'none'}
-                                />
-                                <span className="text-sm font-mono">{item.likeCount}</span>
-                            </motion.button>
-                            <motion.button
-                                whileTap={{ scale: 1.2 }}
-                                transition={{ duration: 0.1 }}
-                                onClick={(e) => {e.stopPropagation(); handleToggleBookmark(item.id)}} className="group flex items-center gap-2 text-primary/70 hover:text-primary transition-all p-2 rounded-full hover:bg-primary/10">
-                                <Bookmark size={18} strokeWidth={1.5} className="transition-all duration-300" fill={isBookmarked ? 'currentColor' : 'none'}/>
-                            </motion.button>
-                        </div>
-                        
-                        {item.comments && item.comments.length > 0 && (
-                            <div className="mt-3 pt-3 border-t pl-12" style={{borderColor: `hsla(${postAuraColor.replace(/ /g, ',')}, 0.1)`}}>
-                                {item.comments.slice(0, 2).map((comment: any) => {
-                                    const commentAuraColor = getPostAuraColor(comment);
-                                    const isCommentFocused = focusedCommentId === comment.id;
-
-                                    return (
-                                        <div 
-                                            key={comment.id}
-                                            className="mt-2 first:mt-0 cursor-pointer"
-                                            onClick={() => setFocusedCommentId(isCommentFocused ? null : comment.id)}
-                                        >
-                                            <div className="flex items-start gap-2">
-                                                <img src={comment.avatar} alt="commenter avatar" className="w-6 h-6 rounded-full border" style={{borderColor: `hsl(${commentAuraColor})`}}/>
-                                                <div className="flex-1 text-sm">
-                                                    <p className="font-light text-slate-300">
-                                                        <span className="font-bold mr-2" style={{color: `hsl(${commentAuraColor})`}}>@{comment.handle}</span>
-                                                        {comment.text}
-                                                    </p>
-                                                </div>
-                                            </div>
-                                            <AnimatePresence>
-                                                {isCommentFocused && (
-                                                    <motion.div
-                                                        initial={{ opacity: 0, height: 0, marginTop: 0 }}
-                                                        animate={{ opacity: 1, height: 'auto', marginTop: '8px' }}
-                                                        exit={{ opacity: 0, height: 0, marginTop: 0 }}
-                                                        className="pl-8 flex items-center gap-4"
-                                                    >
-                                                        <motion.button
-                                                            whileTap={{ scale: 1.2 }}
-                                                            onClick={(e) => { e.stopPropagation(); handleToggleLike(comment.id); }}
-                                                            className="flex items-center gap-1.5 text-xs text-slate-400 hover:brightness-125"
-                                                            style={likedPosts.includes(comment.id) ? { color: `hsl(${commentAuraColor})` } : {}}
-                                                        >
-                                                            <Heart size={14} fill={likedPosts.includes(comment.id) ? 'currentColor' : 'none'}/>
-                                                            <span>{comment.likeCount}</span>
-                                                        </motion.button>
-                                                        <motion.button
-                                                            whileTap={{ scale: 1.2 }}
-                                                            onClick={(e) => { e.stopPropagation(); pushView({ focusedPost: comment }); }}
-                                                            className="flex items-center gap-1.5 text-xs text-slate-400 hover:text-primary"
-                                                        >
-                                                            <MessageSquare size={14}/>
-                                                            <span>Reply</span>
-                                                        </motion.button>
-                                                    </motion.div>
-                                                )}
-                                            </AnimatePresence>
-                                        </div>
-                                    )
-                                })}
-                            </div>
-                        )}
-                      </ResonanceCard>
-                    );
-                  })}
-                  <div className="h-20"></div>
-                </motion.div>
-              ) : profileToShow ? (
-                <motion.div 
-                    className="flex flex-col items-center gap-4"
-                    initial="hidden" animate="show"
-                    variants={{ show: { transition: { staggerChildren: 0.15 } } }}
-                >
-                   <ResonanceCard style={{'--primary': currentAuraColor, '--primary-glow': currentAuraColor.replace(/ /g, ', ') } as React.CSSProperties}>
-                    <div className="flex flex-col items-center text-center">
-                        {profileToShow.handle === profile.handle ? (
-                            <div 
-                                className="relative group mb-6 cursor-pointer"
-                                onClick={handleAvatarClick}
-                            >
-                                <img 
-                                src={profileToShow.avatar} 
-                                alt="User avatar" 
-                                className="w-32 h-32 rounded-full border-4 border-primary/20 object-cover shadow-lg transition-all duration-500 group-hover:border-primary/50 group-hover:scale-105"
-                                />
-                                <div className="absolute inset-0 rounded-full bg-black/50 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
-                                <span className="text-xs font-bold uppercase tracking-widest" style={{color: 'white'}}>change</span>
-                                </div>
-                            </div>
-                        ) : (
-                            <img 
-                                src={profileToShow.avatar} 
-                                alt="User avatar" 
-                                className="w-32 h-32 rounded-full border-4 border-primary/20 object-cover shadow-lg mb-6"
-                            />
-                        )}
-                      
-                      <h2 className="text-3xl font-black lowercase italic tracking-tighter" style={{ color: `hsl(${currentAuraColor})` }}>{profileToShow.username}</h2>
-                      <p className="text-sm font-mono text-slate-400">@{profileToShow.handle}</p>
-                      
-                      {profileToShow.handle === profile.handle && (
-                        <>
-                          {!userHandle && (
-                            <div className="w-full max-w-sm mt-8 p-6 bg-white/[0.02] border border-primary/20 rounded-3xl">
-                              <h3 className="text-center text-sm font-bold tracking-widest lowercase mb-4" style={{color: `hsl(${currentAuraColor})`}}>Claim Your .vibes Identity</h3>
-                              <div className="relative">
-                                <input
-                                  type="text"
-                                  placeholder="ketik handle yang kamu mau"
-                                  value={claimInput}
-                                  onChange={(e) => setClaimInput(e.target.value.toLowerCase())}
-                                  className={cn(
-                                    "w-full bg-white/5 border rounded-full py-3 pl-4 pr-24 text-sm font-mono lowercase focus:outline-none transition-all",
-                                    isHandleAvailable === true ? "border-green-500/50 focus:border-green-500" :
-                                    isHandleAvailable === false ? "border-red-500/50 focus:border-red-500" :
-                                    "border-primary/30 focus:border-primary"
-                                  )}
-                                />
-                                <div className="absolute inset-y-0 right-0 flex items-center pr-4 text-xs font-mono">
-                                  <span className="text-slate-500">.vibes</span>
-                                </div>
-                              </div>
-                              <div className="text-center text-xs font-mono h-4 mt-2">
-                                {isCheckingHandle && <p className="text-slate-500 animate-pulse">checking...</p>}
-                                {!isCheckingHandle && isHandleAvailable === true && <p className="text-green-400">Handle tersedia! Klaim kedaulatanmu sekarang.</p>}
-                                {!isCheckingHandle && isHandleAvailable === false && <p className="text-red-400">Yah, handle ini sudah ada yang punya, Broo!</p>}
-                                {!isCheckingHandle && handleCheckError && <p className="text-red-400">{handleCheckError}</p>}
-                              </div>
-                              <button
-                                onClick={handleClaim}
-                                disabled={!isHandleAvailable || isClaiming || isCheckingHandle || !claimInput}
-                                className={cn(
-                                  "w-full mt-4 py-3 rounded-full text-sm font-bold uppercase tracking-widest transition-all disabled:opacity-50 disabled:cursor-not-allowed",
-                                   isClaiming ? "bg-primary/50 animate-pulse" : "bg-primary hover:shadow-glow-md",
-                                   "text-primary-foreground"
-                                )}
-                              >
-                                {isClaiming ? "Registering on Pharos..." : "Claim"}
-                              </button>
-                            </div>
-                          )}
-                          <p className="text-xs font-mono text-slate-500 mt-4 lowercase">{profileToShow.joinDate}</p>
-                          <button 
-                              onClick={openProfileModal}
-                              className="mt-8 flex items-center gap-2 py-2 px-6 bg-white/10 rounded-full text-xs font-mono lowercase tracking-widest text-slate-300 hover:bg-white/20 hover:text-white transition-all"
-                          >
-                              <Edit2 size={14} />
-                              edit profile
-                          </button>
-                        </>
-                      )}
-                    </div>
-                  </ResonanceCard>
-
-                  <div className="w-full border-b" style={{ borderColor: `hsla(${currentAuraColor.replace(/ /g, ',')}, 0.2)`}}>
-                    <div className="flex justify-around max-w-sm mx-auto">
-                        <button
-                            onClick={() => setProfileTab('vibe')}
-                            className={`flex-1 py-3 text-center text-sm font-bold lowercase tracking-widest transition-colors ${profileTab === 'vibe' ? 'border-b-2' : 'text-slate-500 hover:text-white border-b-2 border-transparent'}`}
-                            style={profileTab === 'vibe' ? { color: `hsl(${currentAuraColor})`, borderColor: `hsl(${currentAuraColor})` } : {}}
-                        >
-                            vibe
-                        </button>
-                        <button
-                            onClick={() => setProfileTab('revibe')}
-                            className={`flex-1 py-3 text-center text-sm font-bold lowercase tracking-widest transition-colors ${profileTab === 'revibe' ? 'border-b-2' : 'text-slate-500 hover:text-white border-b-2 border-transparent'}`}
-                            style={profileTab === 'revibe' ? { color: `hsl(${currentAuraColor})`, borderColor: `hsl(${currentAuraColor})` } : {}}
-                        >
-                            revibe
-                        </button>
-                        <button
-                            onClick={() => setProfileTab('like')}
-                            className={`flex-1 py-3 text-center text-sm font-bold lowercase tracking-widest transition-colors ${profileTab === 'like' ? 'border-b-2' : 'text-slate-500 hover:text-white border-b-2 border-transparent'}`}
-                            style={profileTab === 'like' ? { color: `hsl(${currentAuraColor})`, borderColor: `hsl(${currentAuraColor})` } : {}}
-                        >
-                            like
-                        </button>
-                    </div>
-                  </div>
-                  
-                  {displayedFeed.length === 0 ? (
-                    <motion.div className="text-center py-20 flex flex-col items-center text-slate-500">
-                        <h2 className="text-xl font-light lowercase tracking-widest text-slate-400">
-                          no vibrations found here.
-                        </h2>
-                    </motion.div>
-                   ) : (
-                    displayedFeed.map((item, index) => {
-                        const postAuraColor = getPostAuraColor(item.type === 'revibe' && item.quotedPost ? item.quotedPost : item);
-                        const cardStyle = { 
-                            '--primary': postAuraColor,
-                            '--primary-glow': postAuraColor.replace(/ /g, ', '),
-                        } as React.CSSProperties;
-                        const isBookmarked = bookmarkedPosts.includes(item.id);
-                        const isLiked = likedPosts.includes(item.id);
-                        const isExpanded = expandedPosts.includes(item.id);
-
-
-                        const handleCardClick = () => {
-                        if (item.type === 'revibe' && item.quotedPost) {
-                            pushView({ focusedPost: item.quotedPost });
-                        } else {
-                            pushView({ focusedPost: item });
-                        }
-                        };
-
-                        return (
-                        <ResonanceCard 
-                           key={`${item.id}-${index}`} 
-                            style={cardStyle}
-                        >
-                            {item.type === 'revibe' && (
-                                <div className="text-xs font-mono text-slate-400 mb-2 flex items-center gap-2" onClick={(e) => { e.stopPropagation(); pushView({ tab: 'user-profile', viewingProfile: {username: item.username, handle: item.handle, avatar: item.avatar}, focusedPost: null }); }}>
-                                    <Repeat size={14} />
-                                    <span>re-vibed by @{item.handle}</span>
-                                </div>
-                            )}
-                            <div onClick={handleCardClick} className="cursor-pointer">
-                                <div className="flex justify-between items-start mb-3">
-                                <div 
-                                    onClick={(e) => { 
-                                        e.stopPropagation(); 
-                                        const userToView = item.type === 'revibe' && item.quotedPost ? item.quotedPost : item;
-                                        pushView({ tab: 'user-profile', viewingProfile: {username: userToView.username, handle: userToView.handle, avatar: userToView.avatar}, focusedPost: null });
-                                    }}
-                                    className="flex items-center gap-3 cursor-pointer group"
-                                >
-                                    <div className="w-9 h-9 rounded-full border border-white/10 overflow-hidden group-hover:border-primary/50 transition-all">
-                                      <img src={(item.type === 'revibe' && item.quotedPost ? item.quotedPost : item).avatar} alt="avatar" className="w-full h-full object-cover bg-white/10" />
-                                    </div>
-                                    <div className="flex flex-col">
-                                      <div className="flex items-center gap-2">
-                                        <span className="text-sm font-bold transition-colors duration-500" style={{ color: `hsl(${postAuraColor})` }}>
-                                          {(item.type === 'revibe' && item.quotedPost ? item.quotedPost : item).username}
-                                        </span>
-                                        <div 
-                                            className="w-1.5 h-1.5 rounded-full bg-primary opacity-75 transition-colors duration-500 shadow-[0_0_8px_1px_hsl(var(--primary))]"
-                                        ></div>
-                                      </div>
-                                      <span className="text-[11px] text-slate-500 font-mono tracking-tighter">@{(item.type === 'revibe' && item.quotedPost ? item.quotedPost : item).handle} • {(item.type === 'revibe' && item.quotedPost ? item.quotedPost : item).time}</span>
-                                    </div>
-                                  </div>
-                                  <button onClick={(e) => {e.stopPropagation(); handleOpenShareModal(item.type === 'revibe' && item.quotedPost ? item.quotedPost : item)}} className="group p-2 -mr-2 -mt-1">
-                                    <Share2 size={16} className="text-primary/70 group-hover:text-white transition-colors duration-500" style={{strokeWidth: 1.5}}/>
-                                  </button>
-                                </div>
-                                
-                                <div className="min-h-[40px] pl-12">
-                                    {item.type === 'revibe' && item.quotedPost ? (
-                                        <div 
-                                            className="mt-2 p-3 rounded-2xl border" 
-                                            style={{ 
-                                                borderColor: `hsla(${getPostAuraColor(item.quotedPost).replace(/ /g, ',')}, 0.3)`,
-                                                '--primary': getPostAuraColor(item.quotedPost)
-                                            } as React.CSSProperties}
-                                        >
-                                            <div className="flex items-center gap-3 mb-2">
-                                                <img src={item.quotedPost.avatar} alt="avatar" className="w-6 h-6 rounded-full" />
-                                                <div>
-                                                    <span className="text-sm font-bold" style={{ color: 'hsl(var(--primary))' }}>{item.quotedPost.username}</span>
-                                                    <span className="text-xs text-slate-500 font-mono tracking-tighter"> @{item.quotedPost.handle} • {item.quotedPost.time}</span>
-                                                </div>
-                                            </div>
-                                            {item.quotedPost.media && (
-                                                <div className="mb-2 rounded-xl overflow-hidden border border-white/10">
-                                                    {item.quotedPost.media.type === 'image' && <img src={item.quotedPost.media.url} alt="Post media" className="w-full h-auto" />}
-                                                    {item.quotedPost.media.type === 'video' && <video src={item.quotedPost.media.url} className="w-full h-auto" autoPlay muted loop playsInline />}
-                                                </div>
-                                            )}
-                                            <p className="text-slate-300 text-sm leading-relaxed font-light whitespace-pre-wrap">{item.quotedPost.text}</p>
-                                        </div>
-                                    ) : (
-                                        <div>
-                                          {item.media && (
-                                             <div className="mb-2 rounded-xl overflow-hidden border border-white/10">
-                                               {item.media.type === 'image' && <img src={item.media.url} alt="Post media" className="w-full h-auto" />}
-                                               {item.media.type === 'video' && <video src={item.media.url} className="w-full h-auto" autoPlay muted loop playsInline />}
-                                             </div>
-                                          )}
-                                            <div className="text-slate-200 text-base leading-relaxed font-light mb-2 whitespace-pre-wrap">
-                                                <p className={!isExpanded ? 'line-clamp-3' : ''}>{item.text}</p>
-                                                {item.text.length > 150 && !isExpanded && (
-                                                    <button
-                                                        onClick={(e) => {
-                                                            e.stopPropagation();
-                                                            setExpandedPosts(prev => [...prev, item.id]);
-                                                        }}
-                                                        className="text-primary/80 hover:text-primary text-xs font-mono lowercase transition-colors"
-                                                    >
-                                                        ... see more
-                                                    </button>
-                                                )}
-                                            </div>
-                                        </div>
-                                    )}
-                                </div>
-                            </div>
-
-                            <div className="flex justify-between items-center mt-3 pt-3 border-t pl-10" style={{borderColor: `hsla(${postAuraColor.replace(/ /g, ',')}, 0.2)`}}>
-                                <motion.button 
-                                    whileTap={{ scale: 1.2 }}
-                                    transition={{ duration: 0.1 }}
-                                    onClick={(e) => {e.stopPropagation(); pushView({ focusedPost: item }); setTimeout(() => setIsCommentSectionVisible(true), 100); }} className="group flex items-center gap-2 text-primary/70 hover:text-primary transition-all p-2 rounded-full hover:bg-primary/10">
-                                    <MessageSquare size={18} strokeWidth={1.5} />
-                                    <span className="text-sm font-mono">{item.commentCount}</span>
-                                </motion.button>
-                                <motion.button 
-                                    whileTap={{ scale: 1.2 }}
-                                    transition={{ duration: 0.1 }}
-                                    onClick={(e) => {e.stopPropagation(); handleRepost(item.id)}} className="group flex items-center gap-2 text-primary/70 hover:text-primary transition-all p-2 rounded-full hover:bg-primary/10">
-                                    <Repeat size={20} strokeWidth={1.5} />
-                                    <span className="text-sm font-mono">{item.repostCount}</span>
-                                </motion.button>
-                                <motion.button 
-                                    whileTap={{ scale: 1.2 }}
-                                    transition={{ duration: 0.1 }}
-                                    onClick={(e) => {e.stopPropagation(); handleToggleLike(item.id)}}
-                                    className="group flex items-center gap-2 text-primary/70 hover:text-primary transition-all p-2 rounded-full hover:bg-primary/10"
-                                    style={isLiked ? {
-                                        color: `hsl(${postAuraColor})`,
-                                        filter: `drop-shadow(0 0 5px hsla(${postAuraColor.replace(/ /g, ',')}, 0.8))`
-                                    } : {}}
-                                >
-                                    <Heart 
-                                        size={18} 
-                                        strokeWidth={1.5}
-                                        fill={isLiked ? 'currentColor' : 'none'}
-                                    />
-                                    <span className="text-sm font-mono">{item.likeCount}</span>
-                                </motion.button>
-                                <motion.button
-                                    whileTap={{ scale: 1.2 }}
-                                    transition={{ duration: 0.1 }}
-                                    onClick={(e) => {e.stopPropagation(); handleToggleBookmark(item.id)}} className="group flex items-center gap-2 text-primary/70 hover:text-primary transition-all p-2 rounded-full hover:bg-primary/10">
-                                    <Bookmark size={18} strokeWidth={1.5} className="transition-all duration-300" fill={isBookmarked ? 'currentColor' : 'none'}/>
-                                </motion.button>
-                            </div>
-
-                             {item.comments && item.comments.length > 0 && (
-                            <div className="mt-3 pt-3 border-t pl-12" style={{borderColor: `hsla(${postAuraColor.replace(/ /g, ',')}, 0.1)`}}>
-                                {item.comments.slice(0, 2).map((comment: any) => {
-                                    const commentAuraColor = getPostAuraColor(comment);
-                                    const isCommentFocused = focusedCommentId === comment.id;
-
-                                    return (
-                                        <div 
-                                            key={comment.id}
-                                            className="mt-2 first:mt-0 cursor-pointer"
-                                            onClick={() => setFocusedCommentId(isCommentFocused ? null : comment.id)}
-                                        >
-                                            <div className="flex items-start gap-2">
-                                                <img src={comment.avatar} alt="commenter avatar" className="w-6 h-6 rounded-full border" style={{borderColor: `hsl(${commentAuraColor})`}}/>
-                                                <div className="flex-1 text-sm">
-                                                    <p className="font-light text-slate-300">
-                                                        <span className="font-bold mr-2" style={{color: `hsl(${commentAuraColor})`}}>@{comment.handle}</span>
-                                                        {comment.text}
-                                                    </p>
-                                                </div>
-                                            </div>
-                                            <AnimatePresence>
-                                                {isCommentFocused && (
-                                                    <motion.div
-                                                        initial={{ opacity: 0, height: 0, marginTop: 0 }}
-                                                        animate={{ opacity: 1, height: 'auto', marginTop: '8px' }}
-                                                        exit={{ opacity: 0, height: 0, marginTop: 0 }}
-                                                        className="pl-8 flex items-center gap-4"
-                                                    >
-                                                        <motion.button
-                                                            whileTap={{ scale: 1.2 }}
-                                                            onClick={(e) => { e.stopPropagation(); handleToggleLike(comment.id); }}
-                                                            className="flex items-center gap-1.5 text-xs text-slate-400 hover:brightness-125"
-                                                            style={likedPosts.includes(comment.id) ? { color: `hsl(${commentAuraColor})` } : {}}
-                                                        >
-                                                            <Heart size={14} fill={likedPosts.includes(comment.id) ? 'currentColor' : 'none'}/>
-                                                            <span>{comment.likeCount}</span>
-                                                        </motion.button>
-                                                        <motion.button
-                                                            whileTap={{ scale: 1.2 }}
-                                                            onClick={(e) => { e.stopPropagation(); pushView({ focusedPost: comment }); }}
-                                                            className="flex items-center gap-1.5 text-xs text-slate-400 hover:text-primary"
-                                                        >
-                                                            <MessageSquare size={14}/>
-                                                            <span>Reply</span>
-                                                        </motion.button>
-                                                    </motion.div>
-                                                )}
-                                            </AnimatePresence>
-                                        </div>
-                                    )
-                                })}
-                            </div>
-                        )}
-
-                        </ResonanceCard>
-                        );
-                    })
-                   )}
-                </motion.div>
-              ) : activeTab === 'notifications' ? (
-                <motion.div 
-                    className="w-full max-w-md mx-auto flex flex-col gap-6"
-                >
-                    <h2 className="text-center text-slate-300 font-light tracking-widest uppercase text-lg mb-4">Notifications</h2>
-                    
-                    <div className="flex items-start gap-4 p-4 bg-white/[0.03] rounded-2xl border border-white/5">
-                        <div className="w-8 h-8 flex-shrink-0 rounded-full bg-red-500/20 flex items-center justify-center">
-                            <Heart size={16} className="text-red-400" />
-                        </div>
-                        <div>
-                            <img src={`https://api.dicebear.com/7.x/identicon/svg?seed=ql.vibes&backgroundColor=06b6d4`} alt="Quantum_Leaper avatar" className="w-6 h-6 rounded-full inline-block mr-2 border border-white/10" />
-                            <p className="inline text-sm text-slate-300 font-light">
-                                <span className="font-bold" style={{color: 'white'}}>Quantum_Leaper</span> and 2 others liked your vibe.
-                            </p>
-                            <p className="text-xs text-slate-500 font-mono mt-1">2 hours ago</p>
-                        </div>
-                    </div>
-
-                    <div className="flex items-start gap-4 p-4 bg-white/[0.03] rounded-2xl border border-white/5">
-                        <div className="w-8 h-8 flex-shrink-0 rounded-full bg-primary/20 flex items-center justify-center transition-colors duration-500">
-                            <Bookmark size={16} className="text-primary transition-colors duration-500" />
-                        </div>
-                        <div>
-                            <img src={`https://api.dicebear.com/7.x/identicon/svg?seed=gov.vibes&backgroundColor=ef4444`} alt="DAO_Steward avatar" className="w-6 h-6 rounded-full inline-block mr-2 border border-white/10" />
-                            <p className="inline text-sm text-slate-300 font-light">
-                                <span className="font-bold" style={{color: 'white'}}>DAO_Steward</span> saved your article: "New governance proposal PIP-8..."
-                            </p>
-                            <p className="text-xs text-slate-500 font-mono mt-1">5 hours ago</p>
-                        </div>
-                    </div>
-                    
-                    <div className="flex items-start gap-4 p-4 bg-white/[0.03] rounded-2xl border border-white/5">
-                        <div className="w-8 h-8 flex-shrink-0 rounded-full bg-cyan-500/20 flex items-center justify-center">
-                            <MessageSquare size={16} className="text-cyan-400" />
-                        </div>
-                        <div>
-                            <img src={`https://api.dicebear.com/7.x/identicon/svg?seed=nova.vibes&backgroundColor=a855f7`} alt="Nova_Architect avatar" className="w-6 h-6 rounded-full inline-block mr-2 border border-white/10" />
-                            <p className="inline text-sm text-slate-300 font-light">
-                                New post from <span className="font-bold" style={{color: 'white'}}>Nova_Architect</span>.
-                            </p>
-                            <p className="text-xs text-slate-500 font-mono mt-1">1 day ago</p>
-                        </div>
-                    </div>
-                </motion.div>
-              ) : activeTab === 'defi' ? (
-                <motion.div
-                    initial={{ opacity: 0, y: 20 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    exit={{ opacity: 0, y: -20 }}
-                    transition={{ duration: 0.2 }}
-                    className="w-full max-w-2xl mx-auto"
-                >
-                    <div
-                        className="absolute inset-x-0 -top-20 h-96"
-                        style={{
-                            background: `radial-gradient(ellipse 50% 50% at 50% 0%, hsla(${currentAuraColor.replace(/ /g, ',')}, 0.2), transparent 70%)`
-                        }}
-                    />
-
-                    <div className="relative flex flex-col gap-12">
-                        <h2 className="text-center text-slate-300 font-light tracking-[0.3em] uppercase text-2xl"
-                            style={{ color: `hsl(${currentAuraColor})`, textShadow: `0 0 10px hsla(${currentAuraColor.replace(/ /g, ',')}, 0.5)` }}
-                        >
-                            defi hub
-                        </h2>
-
-                        <ResonanceCard style={{ '--primary': currentAuraColor, '--primary-glow': currentAuraColor.replace(/ /g, ', ') } as React.CSSProperties}>
-                            <div className="text-center">
-                                <p className="text-sm font-mono lowercase tracking-widest text-slate-400">current balance</p>
-                                <p className="text-5xl font-black mt-2 tracking-tighter italic">
-                                    {parseFloat(balance).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 4 })}
-                                    <span className="text-2xl font-light not-italic text-primary"> $phrs</span>
-                                </p>
-                            </div>
-                        </ResonanceCard>
-
-                        <div>
-                            <h3 className="text-lg font-light lowercase tracking-[0.2em] text-slate-400 mb-6 text-center">active governance</h3>
-                            <div className="flex flex-col gap-4">
-                                <div className="p-6 rounded-[2rem] bg-white/[0.02] border border-white/10 transition-all hover:border-primary/30 hover:bg-white/[0.03]">
-                                    <div className="flex justify-between items-center">
-                                        <div>
-                                            <p className="text-sm font-mono text-green-400">● active</p>
-                                            <p className="text-lg font-light lowercase mt-1">pip-8: adjust liquidity provider rewards</p>
-                                        </div>
-                                        <button
-                                            style={{ backgroundColor: `hsl(${currentAuraColor})`, color: 'hsl(var(--primary-foreground))', boxShadow: `0 0 15px 0px hsla(${currentAuraColor.replace(/ /g, ',')}, 0.5)` }}
-                                            className="py-2 px-6 rounded-full text-xs font-bold uppercase tracking-widest hover:brightness-110 transition-all"
-                                        >
-                                            vote
-                                        </button>
-                                    </div>
-                                    <p className="text-xs font-mono text-slate-500 mt-2">voting ends in 3 days</p>
-                                </div>
-                            </div>
-                        </div>
-
-                        <div>
-                             <h3 className="text-lg font-light lowercase tracking-[0.2em] text-slate-400 mb-6 text-center">pharos gateway</h3>
-                             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                                <a href="https://pharos.fi/swap" target="_blank" rel="noopener noreferrer" className="group">
-                                    <ResonanceCard>
-                                        <div className="flex flex-col items-center text-center gap-4">
-                                            <Repeat size={24} className="text-primary transition-colors duration-500"/>
-                                            <p className="text-sm font-bold lowercase tracking-widest">swap</p>
-                                        </div>
-                                    </ResonanceCard>
-                                </a>
-                                 <a href="https://pharos.fi/stake" target="_blank" rel="noopener noreferrer" className="group">
-                                    <ResonanceCard>
-                                        <div className="flex flex-col items-center text-center gap-4">
-                                            <Landmark size={24} className="text-primary transition-colors duration-500"/>
-                                            <p className="text-sm font-bold lowercase tracking-widest">staking</p>
-                                        </div>
-                                    </ResonanceCard>
-                                </a>
-                                 <a href="https://pharos-testnet.socialscan.io/" target="_blank" rel="noopener noreferrer" className="group">
-                                    <ResonanceCard>
-                                        <div className="flex flex-col items-center text-center gap-4">
-                                            <Network size={24} className="text-primary transition-colors duration-500"/>
-                                            <p className="text-sm font-bold lowercase tracking-widest">explorer</p>
-                                        </div>
-                                    </ResonanceCard>
-                                </a>
-                             </div>
-                        </div>
-
-                        <p className="text-center text-[10px] font-mono text-slate-600 mt-8">
-                            powered by pharos network protocols.
-                        </p>
-                    </div>
-                </motion.div>
-              ) : activeTab === 'swap' ? (
-                 <motion.div>
-                    <h2 className="text-center text-slate-300 font-light tracking-widest uppercase text-lg">Swap</h2>
-                    <p className="text-center text-slate-500 font-mono mt-2">token swap interface coming soon.</p>
-                </motion.div>
-              ) : activeTab === 'settings' ? (
-                <motion.div>
-                    <h2 className="text-center text-slate-300 font-light tracking-widest uppercase text-lg">Settings</h2>
-                    <p className="text-center text-slate-500 font-mono mt-2">sovereign settings panel coming soon.</p>
-                </motion.div>
-              ) : activeTab === 'wallet' ? (
-                  <motion.div 
-                    className="w-full max-w-md mx-auto p-6"
-                  >
-                    {/* 1. balance card: the core resonance */}
-                    <div className="relative overflow-hidden rounded-[2.5rem] bg-gradient-to-br from-purple-600/20 to-cyan-600/20 border border-white/10 p-8 backdrop-blur-3xl shadow-2xl">
-                      <div className="absolute top-0 right-0 p-6 opacity-20">
-                         <svg width="80" height="80" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" strokeWidth="1">
-                           <path d="M20 12V8C20 6.89543 19.1046 6 18 6H4C2.89543 6 2 6.89543 2 8V16C2 17.1046 2.89543 18 4 18H18C19.1046 18 20 17.1046 20 16V14M20 12H17C15.8954 12 15 12.8954 15 14C15 15.1046 15.8954 16 17 16H20M20 12V14" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round"/>
-                         </svg>
+                  </button>
+                  <button onClick={() => pushView({ tab: 'settings' })} className={`group relative flex w-full items-center gap-4 rounded-2xl border p-4 text-left transition-all duration-300 ${activeTab === 'settings' ? 'border-primary/30 text-primary shadow-[0_0_10px_rgba(var(--primary-glow),0.2)]' : 'border-primary/20 text-primary/70 hover:border-primary/20 hover:text-primary'}`}>
+                      <div className={`absolute inset-0 rounded-2xl opacity-0 transition-opacity duration-300 group-hover:opacity-100 ${activeTab === 'settings' ? 'opacity-100' : ''}`} style={{ background: `radial-gradient(circle at center, hsla(var(--primary-glow), ${activeTab === 'settings' ? '0.15' : '0.1'}) 0%, transparent 70%)` }}/>
+                      <div className="relative flex items-center gap-4">
+                          <Settings size={20} strokeWidth={1.5} className={`${activeTab === 'settings' ? 'drop-shadow-[0_0_3px_hsl(var(--primary-glow))]' : ''}`} />
+                          <span className={`text-xl font-bold tracking-widest lowercase ${activeTab === 'settings' ? 'text-shadow-glow' : ''}`}>settings</span>
                       </div>
-                      
-                      <span className="text-[10px] font-mono uppercase tracking-[0.4em] text-slate-400">total balance</span>
-                      <h3 className="text-4xl font-black mt-2 tracking-tighter italic">
-                        {isConnected ? parseFloat(balance).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 4}) : '---'} <span className="text-sm font-light not-italic text-purple-400">phrs</span>
-                      </h3>
-                      {isConnected && <p className="text-[11px] font-mono text-slate-500 mt-1">≈ $... usd</p>}
-
-                      <div className="mt-4 flex items-center justify-between p-3 rounded-2xl bg-white/5 border border-white/5 backdrop-blur-md">
-                        <div className="flex flex-col">
-                          <span className="text-[8px] font-mono text-slate-500 uppercase tracking-widest">your address</span>
-                          <code className="text-[10px] font-mono text-purple-300">
-                            {wallet?.address && `${wallet.address.slice(0, 6)}...${wallet.address.slice(-4)}`}
-                          </code>
-                        </div>
-                        <button 
-                          onClick={copyAddress}
-                          className="p-2 hover:bg-white/10 rounded-lg transition-colors text-slate-400 hover:text-white"
-                        >
-                          <Copy size={14} />
-                        </button>
-                      </div>
-
-                      {/* quick actions */}
-                      <div className="flex gap-4 mt-6">
-                        <button 
-                            onClick={() => setShowSendModal(true)}
-                            className="flex-1 py-3 rounded-2xl bg-purple-600 text-xs font-bold uppercase tracking-widest hover:shadow-[0_0_20px_rgba(168,85,247,0.4)] transition-all"
-                        >
-                          send
-                        </button>
-                        <button 
-                          onClick={() => setShowReceiveModal(true)}
-                          className="flex-1 py-3 rounded-2xl bg-white/5 border border-white/10 text-xs font-bold uppercase tracking-widest hover:bg-white/10 transition-all"
-                        >
-                          receive
-                        </button>
-                      </div>
-                    </div>
-
-                    {/* 2. transaction history */}
-                    <div className="mt-12 flex flex-col gap-4">
-                      <div className="flex justify-between items-center px-2">
-                          <span className="text-[10px] font-mono uppercase tracking-[0.3em] text-slate-500">transaction history</span>
-                          {wallet?.address && <a href={`https://pharos-testnet.socialscan.io/address/${wallet.address}`} target="_blank" rel="noopener noreferrer" className="text-[10px] font-mono text-purple-400 hover:underline">view all on explorer</a>}
-                      </div>
-                      
-                      <div className="flex flex-col gap-3">
-                        {transactions.length > 0 ? (
-                           transactions.map((tx, i) => {
-                            const isSent = tx.from.toLowerCase() === wallet?.address.toLowerCase();
-                            return (
-                              <div key={tx.hash || i} className="flex items-center justify-between gap-4 p-4 rounded-[1.5rem] bg-white/[0.02] border border-white/5">
-                                  <div className="flex items-center gap-4">
-                                      <div className={`p-2 rounded-full ${isSent ? 'bg-red-500/10' : 'bg-green-500/10'}`}>
-                                        <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={isSent ? 'text-red-400 -rotate-90' : 'text-green-400 rotate-90'}>
-                                          <path d="M5 12h14M12 5l7 7-7 7"/>
-                                        </svg>
-                                      </div>
-                                      <div>
-                                          <p className="text-sm font-light lowercase">{isSent ? `sent to ${tx.to.slice(0,6)}...` : `received from ${tx.from.slice(0,6)}...`}</p>
-                                          <p className="text-[11px] font-mono text-slate-500">{new Date(tx.timestamp).toLocaleDateString()}</p>
-                                      </div>
-                                  </div>
-                                  <div className="text-right">
-                                    <p className={`text-sm font-mono ${isSent ? 'text-red-400' : 'text-green-400'}`}>
-                                        {isSent ? '-' : '+'}
-                                        {formatEther(BigInt(tx.value))} phrs
-                                    </p>
-                                    <a 
-                                        href={`https://pharos-testnet.socialscan.io/tx/${tx.hash}`} 
-                                        target="_blank" 
-                                        rel="noopener noreferrer"
-                                        className="text-[11px] font-mono text-purple-400 hover:underline"
-                                      >
-                                        view details
-                                    </a>
-                                  </div>
-                              </div>
-                            );
-                          })
-                        ) : parseFloat(balance) > 0.01 ? (
-                            <div className="flex items-center justify-between gap-4 p-6 rounded-[2rem] bg-white/[0.02] border border-white/5">
-                                <div className="flex items-center gap-4">
-                                    <div className="p-2 bg-green-500/10 rounded-full">
-                                      <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-green-400"><path d="M12 5L12 19M19 12L12 19L5 12"/></svg>
-                                    </div>
-                                    <div>
-                                        <p className="text-sm font-light lowercase">faucet received</p>
-                                        <p className="text-[11px] font-mono text-slate-500">confirmed</p>
-                                    </div>
-                                </div>
-                                <p className="text-sm font-mono text-green-400">+0.03 phrs</p>
-                            </div>
-                        ) : (
-                            <div className="flex items-center gap-4 p-8 rounded-[2rem] bg-white/[0.02] border border-white/5 hover:border-white/10 transition-all group justify-center text-center">
-                                <p className="text-sm text-slate-400 font-mono lowercase">your transaction history is synced on-chain.</p>
-                            </div>
-                        )}
-                      </div>
-                    </div>
-
-                    <AnimatePresence>
-                      {showReceiveModal && (
-                        <motion.div 
-                          initial={{ opacity: 0 }} 
-                          animate={{ opacity: 1 }} 
-                          exit={{ opacity: 0 }}
-                          onClick={() => setShowReceiveModal(false)}
-                          className="fixed inset-0 z-[100] flex items-center justify-center p-6 bg-black/80 backdrop-blur-md"
-                        >
-                          <motion.div 
-                            initial={{ scale: 0.9, y: 20 }}
-                            animate={{ scale: 1, y: 0 }}
-                            onClick={(e) => e.stopPropagation()}
-                            className="w-full max-w-sm bg-[#0a0a0a] border border-white/10 rounded-[2.5rem] p-8 flex flex-col items-center shadow-2xl"
-                          >
-                            <h3 className="text-sm font-bold lowercase tracking-widest mb-8 text-purple-400">receive PHRS</h3>
-                            
-                            <div className="w-48 h-48 bg-white p-4 rounded-3xl mb-8 shadow-[0_0_40px_rgba(255,255,255,0.15)] flex items-center justify-center">
-                                {wallet?.address && <img 
-                                    src={`https://api.qrserver.com/v1/create-qr-code/?size=150x150&data=${wallet.address}`} 
-                                    alt="wallet qr"
-                                    className="w-full h-full object-contain"
-                                />}
-                            </div>
-
-                            <div className="w-full bg-white/5 p-4 rounded-2xl border border-white/10 mb-8 text-center">
-                              <p className="text-[10px] font-mono text-slate-400 break-all lowercase">
-                                {wallet?.address}
-                              </p>
-                            </div>
-
-                            <button 
-                              onClick={copyAddress}
-                              className="w-full py-4 bg-white text-black rounded-2xl text-[10px] font-black uppercase tracking-widest mb-3"
-                            >
-                              copy address
-                            </button>
-                            
-                            <button 
-                              onClick={() => setShowReceiveModal(false)}
-                              className="text-[10px] font-mono text-slate-500 hover:text-white uppercase tracking-widest mt-2"
-                            >
-                              close
-                            </button>
-                          </motion.div>
-                        </motion.div>
-                      )}
-                      {showSendModal && (
-                        <motion.div 
-                          initial={{ opacity: 0 }} 
-                          animate={{ opacity: 1 }} 
-                          exit={{ opacity: 0 }}
-                          onClick={() => setShowSendModal(false)}
-                          className="fixed inset-0 z-[100] flex items-center justify-center p-6 bg-black/80 backdrop-blur-md"
-                        >
-                          <motion.div 
-                            initial={{ scale: 0.9, y: 20 }}
-                            animate={{ scale: 1, y: 0 }}
-                            onClick={(e) => e.stopPropagation()}
-                            className="w-full max-w-sm bg-[#0a0a0a] border border-white/10 rounded-[2.5rem] p-8"
-                          >
-                            <h3 className="text-sm font-bold lowercase tracking-widest mb-6 text-purple-400">send PHRS</h3>
-                            <input 
-                              placeholder="recipient address (0x...)"
-                              value={recipient}
-                              onChange={(e) => setRecipient(e.target.value)}
-                              className="w-full p-4 bg-white/5 border border-white/10 rounded-2xl mb-4 text-[10px] font-mono focus:outline-none focus:border-purple-500"
-                            />
-                            <input 
-                              placeholder="amount"
-                              type="number"
-                              value={amount}
-                              onChange={(e) => setAmount(e.target.value)}
-                              className="w-full p-4 bg-white/5 border border-white/10 rounded-2xl mb-6 text-[10px] font-mono focus:outline-none focus:border-purple-500"
-                            />
-                            <button 
-                              onClick={handleSend} 
-                              disabled={isSending}
-                              className="w-full py-4 bg-white text-black rounded-2xl text-[10px] font-black uppercase tracking-widest disabled:opacity-50"
-                            >
-                              {isSending ? 'sending...' : 'confirm send'}
-                            </button>
-                            <button onClick={() => setShowSendModal(false)} className="w-full mt-4 text-[10px] font-mono text-slate-500 uppercase">cancel</button>
-                          </motion.div>
-                        </motion.div>
-                      )}
-                    </AnimatePresence>
-                  </motion.div>
-              ) : activeTab === 'market' ? (
-                <motion.div
-                  className="w-full max-w-md mx-auto flex flex-col gap-4"
-                >
-                  <h2 className="text-center text-slate-500 font-light tracking-widest uppercase text-sm mb-4">Market Pulse / Pharos Atlantic Testnet</h2>
-                  {/* Market data would go here */}
-                </motion.div>
-              ) : activeTab === 'inbox' ? (
-                <motion.div className="flex flex-col h-[80vh]">
-                  <h2 className="text-center text-slate-300 font-light tracking-widest uppercase text-lg mb-8">inbox</h2>
-                  <div className="flex-1 overflow-y-auto custom-scrollbar pr-4 -mr-4">
-                      <div className="flex flex-col gap-6">
-                          {inboxMessages.map((msg) => (
-                              <div key={msg.id} className={`flex items-end gap-3 ${msg.self ? 'justify-end' : 'justify-start'}`}>
-                                  {!msg.self && (
-                                      <img src={msg.avatar} alt="avatar" className="w-8 h-8 rounded-full border-2" style={{ borderColor: `hsl(${getPostAuraColor(msg)})` }} />
-                                  )}
-                                  <div 
-                                    className={`max-w-xs md:max-w-md p-4 rounded-3xl ${msg.self ? 'bg-primary text-primary-foreground rounded-br-lg' : 'rounded-bl-lg'}`}
-                                    style={!msg.self ? { backgroundColor: `hsla(${getPostAuraColor(msg).replace(/ /g, ',')}, 0.2)` } : {backgroundColor: `hsla(${profile.themeColor.replace(/ /g, ',')}, 0.8)`}}
-                                  >
-                                      <p className="text-sm font-light leading-relaxed">{msg.text}</p>
-                                  </div>
-                                  {msg.self && (
-                                      <img src={msg.avatar} alt="avatar" className="w-8 h-8 rounded-full border-2" style={{ borderColor: `hsl(${profile.themeColor})` }} />
-                                  )}
-                              </div>
-                          ))}
-                      </div>
-                  </div>
-                  <div className="mt-auto pt-6">
-                      <div className="relative flex items-center">
-                          <input 
-                              value={inboxInput}
-                              onChange={(e) => setInboxInput(e.target.value)}
-                              onKeyDown={(e) => e.key === 'Enter' && !e.shiftKey && (e.preventDefault(), handleSendInboxMessage())}
-                              placeholder="send a sovereign message..."
-                              className="w-full bg-white/5 border border-white/10 rounded-full py-3 pl-6 pr-14 text-sm font-light lowercase focus:outline-none focus:border-primary/50 transition-all text-slate-200"
-                          />
-                          <button 
-                              onClick={handleSendInboxMessage}
-                              disabled={!inboxInput.trim()}
-                              className={`absolute right-2 transition-all duration-300 p-2 rounded-full ${
-                                  inboxInput.trim() ? 'bg-primary text-primary-foreground hover:brightness-110' : 'bg-slate-700 text-slate-500'
-                              }`}
-                          >
-                              <Send size={16} strokeWidth={2} className="-rotate-45" />
-                          </button>
-                      </div>
-                  </div>
-                </motion.div>
-              ) : null}
-            </motion.div>
-            )}
-          </AnimatePresence>
-        </main>
-        
-        {isConnected && isHomeView && (
-          <motion.div
-            animate={{ y: isScrolling ? 100 : 0 }}
-            transition={{ duration: 0.3, ease: "easeInOut" }}
-            className="fixed bottom-24 left-6 z-50 pointer-events-none"
-          >
-              <p className="text-blue-400 text-[10px] font-mono lowercase bg-black/50 backdrop-blur-md px-3 py-1 rounded-full border border-blue-400/20">
-                  network: pharos atlantic testnet
-              </p>
-          </motion.div>
-        )}
-
-        {/* --- COMPOSER MODAL --- */}
-        <AnimatePresence>
-          {isComposerOpen && (
-            <motion.div 
-              initial={{ opacity: 0 }} 
-              animate={{ opacity: 1 }} 
-              exit={{ opacity: 0 }}
-              onClick={() => setIsComposerOpen(false)}
-              className="fixed inset-0 z-[100] flex items-center justify-center p-6 bg-black/80 backdrop-blur-md"
-            >
-              <motion.div 
-                initial={{ scale: 0.9, y: 20 }}
-                animate={{ scale: 1, y: 0 }}
-                exit={{ scale: 0.9, y: 20 }}
-                onClick={(e) => e.stopPropagation()}
-                className="w-full max-w-2xl bg-[#0a0a0a] border border-white/10 rounded-[2.5rem] p-8 flex flex-col shadow-2xl"
-              >
-                <div className="flex items-center justify-between mb-6">
-                  <div className="flex items-center gap-2">
-                    <img src={profile.avatar} alt="Your avatar" className="w-8 h-8 rounded-full border border-primary/50 object-cover" />
-                    <span className="text-sm font-bold lowercase" style={{color: `hsl(${profile.themeColor})`}}>{profile.username}</span>
-                  </div>
-                  <button onClick={() => setIsComposerOpen(false)} className="p-2 rounded-full hover:bg-white/10 text-slate-400">
-                    <X size={18} />
                   </button>
                 </div>
-                
-                {/* Composer Tabs */}
-                <div className="flex gap-2 mb-4 p-1 bg-white/5 rounded-full">
-                  <button onClick={() => setComposerTab('media')} className={`flex-1 flex items-center justify-center gap-2 text-xs font-light lowercase tracking-widest py-2 rounded-full transition-colors ${composerTab === 'media' ? 'bg-primary/20 text-white' : 'text-slate-400 hover:bg-white/5'}`}><FileUp size={14}/>media</button>
-                  <button onClick={() => setComposerTab('tekt')} className={`flex-1 flex items-center justify-center gap-2 text-xs font-light lowercase tracking-widest py-2 rounded-full transition-colors ${composerTab === 'tekt' ? 'bg-primary/20 text-white' : 'text-slate-400 hover:bg-white/5'}`}><Type size={14}/>tekt</button>
-                  <button onClick={() => setComposerTab('artikel')} className={`flex-1 flex items-center justify-center gap-2 text-xs font-light lowercase tracking-widest py-2 rounded-full transition-colors ${composerTab === 'artikel' ? 'bg-primary/20 text-white' : 'text-slate-400 hover:bg-white/5'}`}><FileText size={14}/>artikel</button>
-                </div>
-
-                {/* Content Area */}
-                <div className="flex-1">
-                  <textarea
-                    value={composerText}
-                    onChange={e => setComposerText(e.target.value)}
-                    placeholder={
-                      composerTab === 'media' ? 'add a vibe to your media...' :
-                      composerTab === 'tekt' ? 'what is your vibe...' :
-                      'share your sovereign thoughts...'
-                    }
-                    className="w-full bg-transparent text-lg text-slate-200 resize-none focus:outline-none placeholder:text-slate-600"
-                    rows={composerTab === 'artikel' ? 8 : 4}
-                  />
-
-                  {composerTab === 'media' && (
-                    <div className="mt-4">
-                      {mediaPreview ? (
-                        <div className="relative group rounded-2xl overflow-hidden border border-white/10">
-                          {mediaType === 'image' && <img src={mediaPreview} alt="media preview" className="w-full h-auto max-h-60 object-contain" />}
-                          {mediaType === 'video' && <video src={mediaPreview} className="w-full h-auto max-h-60" autoPlay muted loop playsInline />}
-                          <button onClick={() => { setMediaFile(null); setMediaPreview(null); }} className="absolute top-2 right-2 p-1.5 bg-black/50 rounded-full text-white opacity-0 group-hover:opacity-100 transition-opacity">
-                            <X size={16} />
-                          </button>
-                        </div>
-                      ) : (
-                        <button onClick={() => mediaInputRef.current?.click()} className="w-full h-32 border-2 border-dashed border-white/10 rounded-2xl flex flex-col items-center justify-center text-slate-500 hover:border-primary/50 hover:text-primary transition-colors">
-                          <Video size={24}/>
-                          <span className="text-xs font-light lowercase mt-2">upload photo or video</span>
-                        </button>
-                      )}
-                    </div>
-                  )}
-                </div>
-
-                <div className="mt-6 flex justify-end">
-                   <button 
-                      onClick={handlePost} 
-                      disabled={(!composerText.trim() && !mediaFile) || isPosting}
-                      className={cn(
-                        "py-3 px-8 text-primary-foreground rounded-full text-xs font-bold uppercase tracking-widest transition-all disabled:opacity-50 disabled:shadow-none",
-                        isPosting
-                          ? "bg-primary/20 shadow-glow-lg animate-pulse"
-                          : "bg-primary hover:shadow-[0_0_20px_rgba(var(--primary-glow),0.4)]"
-                      )}
-                    >
-                      {isPosting ? "broadcasting..." : "post"}
-                    </button>
-                </div>
-              </motion.div>
-            </motion.div>
-          )}
-        </AnimatePresence>
-
-        <AnimatePresence>
-          {isProfileModalOpen && (
-            <motion.div 
-              initial={{ opacity: 0 }} 
-              animate={{ opacity: 1 }} 
-              exit={{ opacity: 0 }}
-              onClick={() => setIsProfileModalOpen(false)}
-              className="fixed inset-0 z-[100] flex items-center justify-center p-6 bg-black/80 backdrop-blur-md"
-            >
-              <motion.div 
-                initial={{ scale: 0.9, y: 20 }}
-                animate={{ scale: 1, y: 0 }}
-                onClick={(e) => e.stopPropagation()}
-                className="w-full max-w-sm bg-[#0a0a0a] border border-white/10 rounded-[2.5rem] p-8"
-              >
-                <h3 className="text-sm font-bold lowercase tracking-widest mb-6 text-purple-400">edit profile</h3>
-                <div className='flex flex-col gap-4'>
+              </nav>
+              <div className="mt-auto pt-6 border-t border-white/5">
+                <div className="flex items-center gap-3 px-2">
+                  <img src={profile.avatar} alt="User Avatar" className="w-10 h-10 rounded-full border-2 border-primary/50 object-cover transition-colors duration-500" />
                   <div>
-                    <label className='text-[10px] font-mono uppercase tracking-[0.2em] text-slate-400'>username</label>
-                    <input 
-                      value={tempProfile.username}
-                      onChange={(e) => setTempProfile(p => ({...p, username: e.target.value}))}
-                      className="w-full mt-1 p-3 bg-white/5 border border-white/10 rounded-2xl text-sm font-mono lowercase focus:outline-none focus:border-purple-500"
-                    />
-                  </div>
-                  <div>
-                    <label className='text-[10px] font-mono uppercase tracking-[0.2em] text-slate-400'>join date</label>
-                    <input 
-                      value={tempProfile.joinDate}
-                      onChange={(e) => setTempProfile(p => ({...p, joinDate: e.target.value}))}
-                      className="w-full mt-1 p-3 bg-white/5 border border-white/10 rounded-2xl text-sm font-mono lowercase focus:outline-none focus:border-purple-500"
-                    />
+                    <p className="font-bold text-sm" style={{ color: `hsl(${profile.themeColor})` }}>{profile.username}</p>
+                    <p className="text-xs text-slate-300 font-mono">@{profile.handle}</p>
                   </div>
                 </div>
-
-                <div className="flex gap-4 mt-8">
-                    <button 
-                        onClick={() => setIsProfileModalOpen(false)}
-                        className="flex-1 py-3 rounded-2xl bg-white/5 border border-white/10 text-xs font-bold uppercase tracking-widest hover:bg-white/10 transition-all"
-                    >
-                        cancel
-                    </button>
-                    <button 
-                        onClick={handleProfileSave} 
-                        disabled={tempProfile.username === profile.username && tempProfile.joinDate === profile.joinDate}
-                        className="flex-1 py-3 rounded-2xl bg-primary text-primary-foreground text-xs font-bold uppercase tracking-widest hover:shadow-[0_0_20px_rgba(var(--primary-glow),0.4)] transition-all disabled:opacity-50"
-                    >
-                        save
-                    </button>
-                </div>
-              </motion.div>
+              </div>
             </motion.div>
-          )}
-        </AnimatePresence>
-        
-        <AnimatePresence>
-            {showShareModal && (
-                <motion.div
-                    initial={{ opacity: 0 }}
-                    animate={{ opacity: 1 }}
-                    exit={{ opacity: 0 }}
-                    onClick={() => setShowShareModal(false)}
-                    className="fixed inset-0 bg-black/70 backdrop-blur-sm z-[110] flex items-end"
-                >
-                    <motion.div
-                        initial={{ y: "100%" }}
-                        animate={{ y: 0 }}
-                        exit={{ y: "100%" }}
-                        transition={{ type: "spring", stiffness: 300, damping: 30 }}
-                        onClick={(e) => e.stopPropagation()}
-                        className="w-full bg-black rounded-t-3xl border-t-2"
-                        style={{ borderColor: `hsl(var(--primary))`}}
-                    >
-                        <div className="p-8 flex flex-col gap-6">
-                            <button onClick={handleCopyLink} className="flex items-center gap-4 text-slate-300 hover:text-white group">
-                                <Copy size={20} strokeWidth={1.5} className="text-primary group-hover:scale-110 transition-transform" />
-                                <span className="text-lg font-light lowercase tracking-wider">copy link</span>
-                            </button>
-                            <button onClick={handleNativeShare} className="flex items-center gap-4 text-slate-300 hover:text-white group">
-                                <Share2 size={20} strokeWidth={1.5} className="text-primary group-hover:scale-110 transition-transform" />
-                                <span className="text-lg font-light lowercase tracking-wider">share with...</span>
-                            </button>
-                        </div>
-                    </motion.div>
-                </motion.div>
-            )}
-        </AnimatePresence>
-
-
-        {/* --- DOCK MENU --- */}
-        {isHomeView && (
-            <motion.div
-              variants={{ visible: { y: 0, opacity: 1 }, hidden: { y: 100, opacity: 0 } }}
-              animate={isScrolling || isSidebarOpen ? "hidden" : "visible"}
-              transition={{ duration: 0.4, ease: [0.4, 0, 0.2, 1] }}
-              className="fixed bottom-0 left-0 right-0 flex items-center justify-around py-5 bg-black/80 backdrop-blur-xl border-t border-white/5 z-[80]"
-            >
-              {/* home - familiar house icon */}
-              <button onClick={() => pushView({ tab: 'home', viewingProfile: null, focusedPost: null })} className={`p-2 transition-all ${activeTab === 'home' ? 'opacity-100 scale-110' : 'opacity-80 hover:opacity-100'}`}>
-                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-                  <path d="M3 9.5L12 3L21 9.5V20C21 20.5523 20.5523 21 20 21H4C3.44772 21 3 20.5523 3 20V9.5Z" stroke="url(#paint0_linear)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
-                  <defs>
-                    <linearGradient id="paint0_linear" x1="3" y1="3" x2="21" y2="21" gradientUnits="userSpaceOnUse">
-                      <stop stopColor="hsl(var(--primary))"/>
-                      <stop offset="1" stopColor="#3B82F6"/>
-                    </linearGradient>
-                  </defs>
-                </svg>
-              </button>
-
-              {/* market - familiar chart/trading icon */}
-              <button onClick={() => pushView({ tab: 'market', viewingProfile: null, focusedPost: null })} className={`p-2 transition-all ${activeTab === 'market' ? 'opacity-100 scale-110' : 'opacity-80 hover:opacity-100'}`}>
-                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-                  <path d="M3 18L9 12L13 16L21 8M21 8H16M21 8V13" stroke="url(#paint1_linear)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
-                  <defs>
-                    <linearGradient id="paint1_linear" x1="3" y1="8" x2="21" y2="18" gradientUnits="userSpaceOnUse">
-                      <stop stopColor="hsl(var(--primary))"/>
-                      <stop offset="1" stopColor="#3B82F6"/>
-                    </linearGradient>
-                  </defs>
-                </svg>
-              </button>
-
-              {/* plus button - center focus */}
-              <button onClick={() => setIsComposerOpen(true)} className="flex items-center justify-center w-14 h-14 rounded-2xl bg-gradient-to-br from-primary to-blue-600 shadow-lg shadow-primary/20 active:scale-90 transition-all duration-500">
-                <span className="text-3xl font-light" style={{color: 'white'}}>+</span>
-              </button>
-
-              {/* inbok - familiar mail icon */}
-              <button onClick={() => pushView({ tab: 'inbox', viewingProfile: null, focusedPost: null })} className={`p-2 transition-all ${activeTab === 'inbox' ? 'opacity-100 scale-110' : 'opacity-80 hover:opacity-100'}`}>
-                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-                  <path d="M3 7L12 13L21 7M4 4H20C21.1 4 22 4.9 22 6V18C22 19.1 21.1 20 20 20H4C2.9 20 2 19.1 2 18V6C2 4.9 2.9 4 4 4Z" stroke="url(#paint2_linear)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
-                  <defs>
-                    <linearGradient id="paint2_linear" x1="2" y1="4" x2="22" y2="20" gradientUnits="userSpaceOnUse">
-                      <stop stopColor="hsl(var(--primary))"/>
-                      <stop offset="1" stopColor="#3B82F6"/>
-                    </linearGradient>
-                  </defs>
-                </svg>
-              </button>
-
-              {/* wallet - familiar card/wallet icon */}
-              <button onClick={() => pushView({ tab: 'wallet', viewingProfile: null, focusedPost: null })} className={`p-2 transition-all ${activeTab === 'wallet' ? 'opacity-100 scale-110' : 'opacity-80 hover:opacity-100'}`}>
-                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-                  <path d="M20 12V8C20 6.89543 19.1046 6 18 6H4C2.89543 6 2 6.89543 2 8V16C2 17.1046 2.89543 18 4 18H18C19.1046 18 20 17.1046 20 16V14M20 12H17C15.8954 12 15 12.8954 15 14C15 15.1046 15.8954 16 17 16H20M20 12V14" stroke="url(#paint3_linear)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
-                  <defs>
-                    <linearGradient id="paint3_linear" x1="2" y1="6" x2="20" y2="18" gradientUnits="userSpaceOnUse">
-                      <stop stopColor="hsl(var(--primary))"/>
-                      <stop offset="1" stopColor="#3B82F6"/>
-                    </linearGradient>
-                  </defs>
-                </svg>
-              </button>
-            </motion.div>
+          </>
         )}
-      </>
+      </AnimatePresence>
+
+      <main className={`w-full max-w-4xl mx-auto min-h-screen px-6 ${isSubView ? 'pt-20 pb-24' : 'pb-48 pt-28'}`}>
+        <AnimatePresence mode="wait">
+          {focusedPost ? (
+             <motion.div key="detail" initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -20 }} transition={{ duration: 0.3, ease: 'easeOut' }} className="relative">
+               <div aria-hidden="true" className="absolute inset-x-0 -top-20 h-96" style={{ background: `radial-gradient(ellipse 50% 50% at 50% 0%, hsla(${currentAuraColor.replace(/ /g, ',')}, 0.2), transparent 70%)`}}/>
+              <div className="relative pb-24">
+                {parentPostForCommentView && (
+                    <div className="mb-4">
+                        <div className="flex gap-3 items-start opacity-70">
+                            <img src={parentPostForCommentView.avatar} alt="parent avatar" className="w-10 h-10 rounded-full border-2" style={{borderColor: `hsl(${getPostAuraColor(parentPostForCommentView)})`}}/>
+                            <div className="flex-1">
+                                <div className='flex items-center gap-2'>
+                                    <span className="text-sm font-bold" style={{color: `hsl(${getPostAuraColor(parentPostForCommentView)})`}}>{parentPostForCommentView.username}</span>
+                                    <span className="text-xs text-slate-300 font-mono">@{parentPostForCommentView.handle} &bull; {parentPostForCommentView.time}</span>
+                                </div>
+                                <p className="text-base text-slate-200 leading-relaxed mt-1 font-light whitespace-pre-wrap">{parentPostForCommentView.text}</p>
+                            </div>
+                        </div>
+                        <div className="ml-5 h-8 w-0.5 bg-white/10" />
+                    </div>
+                )}
+                <div className="relative" style={{'--primary': currentAuraColor, '--primary-glow': currentAuraColor.replace(/ /g, ', ') } as React.CSSProperties}>
+                    <div onClick={(e) => { e.stopPropagation(); pushView({ tab: 'user-profile', viewingProfile: focusedPost }); }} className="flex items-center gap-4 mb-4 cursor-pointer group">
+                        <img src={focusedPost.avatar} alt="avatar" className="w-12 h-12 rounded-full border-2 transition-all group-hover:scale-105" style={{borderColor: `hsl(${currentAuraColor})`}} />
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <h2 className="text-lg font-bold transition-colors group-hover:brightness-125" style={{color: `hsl(${currentAuraColor})`}}>{focusedPost.username}</h2>
+                          </div>
+                          <p className="text-sm font-mono text-slate-300">@{focusedPost.handle}</p>
+                        </div>
+                    </div>
+                    <div className="p-4 rounded-2xl">
+                        {focusedPost.media && (<div className="mb-4 rounded-2xl overflow-hidden border border-white/10">{focusedPost.media.type === 'image' && <img src={focusedPost.media.url} alt="Post media" className="w-full h-auto" />}{focusedPost.media.type === 'video' && <video src={focusedPost.media.url} className="w-full h-auto" autoPlay muted loop playsInline />}</div>)}
+                        <p className={`text-slate-200 leading-relaxed font-light whitespace-pre-wrap ${focusedPost.type === 'article' ? 'text-base md:text-lg' : 'text-lg md:text-xl'}`}>{focusedPost.text}</p>
+                        <p className="text-xs font-mono text-slate-300 mt-6">{focusedPost.time}</p>
+                      </div>
+                      <div className="mt-4 pt-4 border-t" style={{borderColor: `hsla(${currentAuraColor.replace(/ /g, ',')}, 0.2)`}}>
+                        <div className="flex justify-between items-center px-2">
+                          <motion.button whileTap={{ scale: 1.2 }} transition={{ duration: 0.1 }} onClick={(e) => { e.stopPropagation(); setIsCommentSectionVisible(prev => !prev); }} className={`group flex items-center gap-2 transition-all text-primary hover:brightness-125`} aria-label="View comments">
+                              <MessageSquare size={20} strokeWidth={1.5} />
+                              <span className="text-sm font-mono">{focusedPost.commentCount}</span>
+                            </motion.button>
+                            <motion.button whileTap={{ scale: 1.2 }} transition={{ duration: 0.1 }} onClick={(e) => {e.stopPropagation()}} className="group flex items-center gap-2 text-primary hover:brightness-125 transition-all" aria-label="Re-echo post">
+                              <Repeat size={22} strokeWidth={1.5} />
+                              <span className="text-sm font-mono">{focusedPost.repostCount}</span>
+                            </motion.button>
+                            <motion.button whileTap={{ scale: 1.2 }} transition={{ duration: 0.1 }} onClick={(e) => {e.stopPropagation(); handleToggleLike(focusedPost.id)}} className="group flex items-center gap-2 text-primary hover:brightness-125 transition-all" style={isFocusedPostLiked ? { color: `hsl(${currentAuraColor})`, filter: `drop-shadow(0 0 6px hsl(${currentAuraColor.replace(/ /g, ', ')}))` } : {}} aria-label="Like post">
+                              <Sparkles size={20} strokeWidth={1.5} fill={isFocusedPostLiked ? 'currentColor' : 'none'}/>
+                              <span className="text-sm font-mono">{focusedPost.likeCount}</span>
+                            </motion.button>
+                          <motion.button whileTap={{ scale: 1.2 }} transition={{ duration: 0.1 }} onClick={(e) => { e.stopPropagation(); handleToggleBookmark(focusedPost.id); }} className={`group flex items-center gap-2 transition-all text-primary hover:brightness-125`} aria-label="Bookmark post">
+                              <Bookmark size={20} strokeWidth={1.5} className="transition-all duration-300" fill={isFocusedPostBookmarked ? 'currentColor' : 'none'}/>
+                          </motion.button>
+                        </div>
+                      </div>
+
+                      <AnimatePresence>
+                      {isCommentSectionVisible && (
+                        <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 10 }}>
+                          <h3 className="text-base font-bold lowercase tracking-widest text-slate-300 my-6">replies</h3>
+                          <div className="flex flex-col gap-6">
+                              <div className="flex gap-3 items-start">
+                                  <img src={profile.avatar} alt="Your avatar" className="w-10 h-10 rounded-full border-2 object-cover" style={{borderColor: `hsl(${profile.themeColor})`}}/>
+                                  <div className="flex-1">
+                                  <AnimatePresence>
+                                      {!replyingTo && (
+                                          <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+                                              <div className="relative flex items-center">
+                                              <textarea value={commentText} onChange={(e) => setCommentText(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && !e.shiftKey && (e.preventDefault(), handleSendComment(focusedPost.id, null))} placeholder="post your reply..." className="w-full bg-transparent border-b border-white/10 pb-2 pl-2 pr-10 text-base font-light lowercase focus:outline-none focus:border-primary/50 transition-all text-slate-200 resize-none placeholder:text-slate-500" rows={1}/>
+                                              <button onClick={() => handleSendComment(focusedPost.id, null)} disabled={!commentText.trim()} className={`absolute right-1 bottom-1 transition-colors ${commentText.trim() ? 'text-primary hover:text-primary/80' : 'text-slate-700'}`} aria-label="Send reply">
+                                                  <Send size={16} strokeWidth={2} />
+                                              </button>
+                                              </div>
+                                          </motion.div>
+                                      )}
+                                  </AnimatePresence>
+                                  </div>
+                              </div>
+                              {focusedPost.comments && focusedPost.comments.length > 0 ? (focusedPost.comments.map((comment: any) => (<CommentItem key={comment.id} comment={comment} postId={focusedPost.id} />))) : (<div className="text-center py-8"><p className="text-sm text-slate-300 font-mono">no replies yet.</p></div>)}
+                          </div>
+                        </motion.div>
+                      )}
+                      </AnimatePresence>
+                </div>
+              </div>
+            </motion.div>
+          ) : (
+          <motion.div key={activeTab + (viewingProfile?.handle || '') + (conversationWith || '')} initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -20 }} transition={{ duration: 0.2 }}>
+            {(isHomeView && searchQuery.trim() !== "") || activeTab === 'home' || activeTab === 'bookmarks' ? (
+              <motion.div initial="hidden" animate="show" variants={{ show: { transition: { staggerChildren: 0.1 } } }} className="flex flex-col items-center gap-4">
+                {isLoadingFeed ? (<div className="w-full space-y-4">{[...Array(3)].map((_, i) => (<ResonanceCard key={i}><div className="flex justify-between items-start mb-3"><div className="flex items-center gap-3"><div className="w-9 h-9 rounded-full bg-muted animate-pulse" /><div className="flex flex-col gap-1.5"><div className="h-4 w-24 bg-muted animate-pulse rounded-md" /><div className="h-3 w-32 bg-muted animate-pulse rounded-md" /></div></div></div><div className="min-h-[40px] pl-12 space-y-2"><div className="h-4 w-full bg-muted animate-pulse rounded-md" /><div className="h-4 w-4/5 bg-muted animate-pulse rounded-md" /></div></ResonanceCard>))}</div>) : 
+                displayedFeed.length === 0 ? (<motion.div className="text-center py-20 flex flex-col items-center text-slate-300">{activeTab === 'bookmarks' ? (<><Bookmark size={32} strokeWidth={1.5} className="mb-6"/><h2 className="text-xl font-light lowercase tracking-widest text-slate-300">no saved vibes</h2><p className="text-sm font-mono mt-2">your saved posts will appear here.</p></>) : (<><Search size={32} strokeWidth={1.5} className="mb-6"/><h2 className="text-xl font-light lowercase tracking-widest text-slate-300">no vibes found</h2><p className="text-sm font-mono mt-2">try a different search or check back later.</p></>)}</motion.div>) :
+                displayedFeed.map((item, index) => {
+                  const postAuraColor = getPostAuraColor(item);
+                  const cardStyle = { '--primary': postAuraColor, '--primary-glow': postAuraColor.replace(/ /g, ', '), } as React.CSSProperties;
+                  const isBookmarked = bookmarkedPosts.includes(item.id);
+                  const isLiked = likedPosts.includes(item.id);
+
+                  if (item.type === 'article') {
+                      return (
+                         <ResonanceCard key={`${item.id}-${index}`} style={cardStyle}>
+                           <div className="flex justify-between items-start mb-3">
+                             <div onClick={(e) => { e.stopPropagation(); pushView({ tab: 'user-profile', viewingProfile: item }); }} className="flex items-center gap-3 cursor-pointer group">
+                               <div className="w-9 h-9 rounded-full border border-white/10 overflow-hidden group-hover:border-primary/50 transition-all flex items-center justify-center bg-primary/10"><FileText size={16} className="text-primary" /></div>
+                               <div className="flex flex-col"><div className="flex items-center gap-2"><span className="text-sm font-bold transition-colors duration-500" style={{ color: `hsl(${postAuraColor})` }}>{item.username}</span><div className="w-1.5 h-1.5 rounded-full bg-primary opacity-75 transition-colors duration-500 shadow-[0_0_8px_1px_hsl(var(--primary))]"></div></div><span className="text-[11px] text-slate-300 font-mono tracking-tighter">@{item.handle} • {item.time}</span></div>
+                             </div>
+                             <button aria-label="Share article" onClick={(e) => {e.stopPropagation(); handleOpenShareModal(item)}} className="group p-2 -mr-2 -mt-1"><Share2 size={16} className="text-primary/70 group-hover:text-white transition-colors duration-500" style={{strokeWidth: 1.5}}/></button>
+                           </div>
+                           <div className="pl-12">
+                              <h3 onClick={(e) => { e.stopPropagation(); pushView({ focusedPost: item }); }} className="text-lg font-bold text-slate-100 leading-snug cursor-pointer hover:underline">{item.title}</h3>
+                              <p className="text-slate-200 text-base leading-relaxed font-light mt-2 whitespace-pre-wrap">{item.text}</p>
+                              <div className="flex justify-between items-center mt-4 pt-3 border-t" style={{borderColor: `hsla(${postAuraColor.replace(/ /g, ',')}, 0.2)`}}>
+                                  <motion.button whileTap={{ scale: 1.2 }} transition={{ duration: 0.1 }} onClick={(e) => {e.stopPropagation(); pushView({ focusedPost: item }); setTimeout(() => setIsCommentSectionVisible(true), 100); }} className="group flex items-center gap-2 text-primary/70 hover:text-primary transition-all p-2 rounded-full hover:bg-primary/10" aria-label="Comment on article"><MessageSquare size={18} strokeWidth={1.5} /><span className="text-sm font-mono">{item.commentCount || 0}</span></motion.button>
+                                  <motion.button whileTap={{ scale: 1.2 }} transition={{ duration: 0.1 }} onClick={(e) => {e.stopPropagation(); handleToggleLike(item.id)}} className="group flex items-center gap-2 text-primary/70 hover:text-primary transition-all p-2 rounded-full hover:bg-primary/10" style={isLiked ? { color: `hsl(${postAuraColor})`, filter: `drop-shadow(0 0 5px hsla(${postAuraColor.replace(/ /g, ',')}, 0.8))` } : {}} aria-label="Like article"><Sparkles size={18} strokeWidth={1.5} fill={isLiked ? 'currentColor' : 'none'}/><span className="text-sm font-mono">{item.likeCount || 0}</span></motion.button>
+                                  <motion.button whileTap={{ scale: 1.2 }} transition={{ duration: 0.1 }} onClick={(e) => {e.stopPropagation(); toast({title: "Tipping feature coming soon!"})}} className="group flex items-center gap-2 text-primary/70 hover:text-primary transition-all p-2 rounded-full hover:bg-primary/10" aria-label="Tip author"><DollarSign size={18} strokeWidth={1.5} /><span className="text-sm font-mono">tip</span></motion.button>
+                                  <motion.button whileTap={{ scale: 1.2 }} transition={{ duration: 0.1 }} onClick={(e) => {e.stopPropagation(); handleToggleBookmark(item.id)}} className="group flex items-center gap-2 text-primary/70 hover:text-primary transition-all p-2 rounded-full hover:bg-primary/10" aria-label="Bookmark article"><Bookmark size={18} strokeWidth={1.5} className="transition-all duration-300" fill={isBookmarked ? 'currentColor' : 'none'}/></motion.button>
+                              </div>
+                           </div>
+                         </ResonanceCard>
+                      )
+                  }
+                  return (
+                    <ResonanceCard key={`${item.id}-${index}`} style={cardStyle}>
+                      <div onClick={() => pushView({ focusedPost: item })} className="cursor-pointer">
+                          <div className="flex justify-between items-start mb-3">
+                            <div onClick={(e) => { e.stopPropagation(); pushView({ tab: 'user-profile', viewingProfile: item }); }} className="flex items-center gap-3 cursor-pointer group">
+                              <div className="w-9 h-9 rounded-full border border-white/10 overflow-hidden group-hover:border-primary/50 transition-all"><img src={item.avatar} alt="avatar" className="w-full h-full object-cover bg-white/10" /></div>
+                              <div className="flex flex-col"><div className="flex items-center gap-2"><span className="text-sm font-bold transition-colors duration-500" style={{ color: `hsl(${postAuraColor})` }}>{item.username}</span><div className="w-1.5 h-1.5 rounded-full bg-primary opacity-75 transition-colors duration-500 shadow-[0_0_8px_1px_hsl(var(--primary))]" style={{'--primary': postAuraColor} as React.CSSProperties}></div></div><span className="text-[11px] text-slate-300 font-mono tracking-tighter">@{item.handle} • {item.time}</span></div>
+                            </div>
+                            <button aria-label="Share post" onClick={(e) => {e.stopPropagation(); handleOpenShareModal(item)}} className="group p-2 -mr-2 -mt-1"><Share2 size={16} className="text-primary/70 group-hover:text-white transition-colors duration-500" style={{strokeWidth: 1.5}}/></button>
+                          </div>
+                          <div className={`min-h-[40px] pl-12`}>
+                            {item.media && (<div className="mb-2 rounded-xl overflow-hidden border border-white/10">{item.media.type === 'image' && <img src={item.media.url} alt="Post media" className="w-full h-auto" />}{item.media.type === 'video' && <video src={item.media.url} className="w-full h-auto" autoPlay muted loop playsInline />}</div>)}
+                            <p className="text-slate-200 text-base leading-relaxed font-light mb-2 whitespace-pre-wrap line-clamp-5">{item.text}</p>
+                          </div>
+                      </div>
+                      <div className="flex justify-between items-center mt-3 pt-3 border-t pl-10" style={{borderColor: `hsla(${postAuraColor.replace(/ /g, ',')}, 0.2)`}}>
+                          <motion.button whileTap={{ scale: 1.2 }} transition={{ duration: 0.1 }} onClick={(e) => {e.stopPropagation(); pushView({ focusedPost: item }); setTimeout(() => setIsCommentSectionVisible(true), 100); }} className="group flex items-center gap-2 text-primary/70 hover:text-primary transition-all p-2 rounded-full hover:bg-primary/10" aria-label="View comments"><MessageSquare size={18} strokeWidth={1.5} /><span className="text-sm font-mono">{item.commentCount}</span></motion.button>
+                          <motion.button whileTap={{ scale: 1.2 }} transition={{ duration: 0.1 }} onClick={(e) => {e.stopPropagation();}} className="group flex items-center gap-2 text-primary/70 hover:text-primary transition-all p-2 rounded-full hover:bg-primary/10" aria-label="Re-echo post"><Repeat size={20} strokeWidth={1.5} /><span className="text-sm font-mono">{item.repostCount}</span></motion.button>
+                          <motion.button whileTap={{ scale: 1.2 }} transition={{ duration: 0.1 }} onClick={(e) => {e.stopPropagation(); handleToggleLike(item.id)}} className="group flex items-center gap-2 text-primary/70 hover:text-primary transition-all p-2 rounded-full hover:bg-primary/10" style={isLiked ? { color: `hsl(${postAuraColor})`, filter: `drop-shadow(0 0 5px hsla(${postAuraColor.replace(/ /g, ',')}, 0.8))` } : {}} aria-label="Like post"><Sparkles size={18} strokeWidth={1.5} fill={isLiked ? 'currentColor' : 'none'}/><span className="text-sm font-mono">{item.likeCount}</span></motion.button>
+                          <motion.button whileTap={{ scale: 1.2 }} transition={{ duration: 0.1 }} onClick={(e) => {e.stopPropagation(); handleToggleBookmark(item.id)}} className="group flex items-center gap-2 text-primary/70 hover:text-primary transition-all p-2 rounded-full hover:bg-primary/10" aria-label="Bookmark post"><Bookmark size={18} strokeWidth={1.5} className="transition-all duration-300" fill={isBookmarked ? 'currentColor' : 'none'}/></motion.button>
+                      </div>
+                      {item.comments && item.comments.length > 0 && (<div className="mt-3 pt-3 border-t pl-12" style={{borderColor: `hsla(${postAuraColor.replace(/ /g, ',')}, 0.1)`}}>{item.comments.slice(0, 1).map((comment: any) => (<div key={comment.id} className="mt-2 first:mt-0 cursor-pointer" onClick={(e) => {e.stopPropagation(); pushView({ focusedPost: comment })}}><div className="flex items-start gap-2"><img src={comment.avatar} alt="commenter avatar" className="w-6 h-6 rounded-full border" style={{borderColor: `hsl(${getPostAuraColor(comment)})`}}/><div className="flex-1 text-sm"><p className="font-light text-slate-200"><span onClick={(e) => { e.stopPropagation(); pushView({ tab: 'user-profile', viewingProfile: comment }); }} className="font-bold mr-2 cursor-pointer hover:underline" style={{color: `hsl(${getPostAuraColor(comment)})`}}>@{comment.handle}</span>{' '}{comment.text}</p></div></div></div>))}</div>)}
+                    </ResonanceCard>
+                  );
+                })}
+                <div className="h-20"></div>
+              </motion.div>
+            ) : profileToShow ? (
+              <motion.div className="flex flex-col items-center gap-4" initial="hidden" animate="show" variants={{ show: { transition: { staggerChildren: 0.15 } } }}>
+                <div className="relative w-full aspect-[3/2] md:aspect-[2/1] max-h-[500px] rounded-3xl overflow-hidden shadow-lg shadow-black/30" style={{'--primary': currentAuraColor, '--primary-glow': currentAuraColor.replace(/ /g, ', ') } as React.CSSProperties}>
+                    <img src={profileToShow.avatar} alt="User avatar" className="w-full h-full object-cover"/>
+                    <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/40 to-transparent" />
+                    <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-4">
+                        <div className={cn("group w-fit backdrop-blur-2xl border border-primary/20 bg-black/40 rounded-3xl py-2 md:py-2 px-3 md:px-5 text-center")}>
+                            <h2 className="text-xl md:text-2xl font-black lowercase italic tracking-tighter" style={{ color: `hsl(${currentAuraColor})`, textShadow: '0 2px 10px rgba(0,0,0,0.5)' }}>{profileToShow.username}</h2>
+                            <p className="text-sm md:text-base font-mono text-slate-300" style={{ textShadow: '0 1px 5px rgba(0,0,0,0.5)' }}>@{profileToShow.handle}</p>
+                        </div>
+                        {profileToShow.handle !== profile.handle && (<ProfileInteraction isVibing={vibedProfiles.includes(profileToShow.handle)} onVibe={() => handleVibe(profileToShow.handle)} onUnvibe={() => handleUnvibe(profileToShow.handle)} onMessage={() => pushView({ tab: 'inbox', conversationWith: profileToShow.handle, viewingProfile: profileToShow })} themeColor={currentAuraColor}/>)}
+                    </div>
+                    {profileToShow.handle === profile.handle && (<div className="absolute bottom-4 left-4 z-30"><button onClick={openProfileModal} className="group w-fit backdrop-blur-2xl border border-primary/20 bg-black/40 rounded-3xl py-2 px-4 text-center transition-colors hover:border-primary/40" aria-label="Edit profile"><div className="flex items-center gap-2 text-xs font-mono lowercase tracking-widest text-slate-300 hover:text-white transition-colors"><Edit2 size={14} />edit</div></button></div>)}
+                    {profileToShow.handle === profile.handle && (<div className="absolute bottom-4 right-4 z-30"><button onClick={handleAvatarClick} className="group w-fit backdrop-blur-2xl border border-primary/20 bg-black/40 rounded-3xl py-2 px-4 text-center transition-colors hover:border-primary/40" aria-label="Upload new avatar"><div className="flex items-center gap-2 text-xs font-mono lowercase tracking-widest text-slate-300 hover:text-white transition-colors"><FileUp size={14} /></div></button></div>)}
+                </div>
+                {(profileToShow?.extendedBio || profileToShow?.websiteUrl) && (<div className="my-4 w-full"><ResonanceCard className="backdrop-blur-2xl overflow-hidden" style={{'--primary': currentAuraColor, '--primary-glow': currentAuraColor.replace(/ /g, ', ') } as React.CSSProperties}><div className="flex flex-col text-left gap-2 p-4"><Linkify text={`${profileToShow.extendedBio || ''} ${profileToShow.websiteUrl || ''}`.trim()} className="text-base font-light text-slate-200 max-w-prose" /></div></ResonanceCard></div>)}
+                <div className="w-full border-b" style={{ borderColor: `hsla(${currentAuraColor.replace(/ /g, ',')}, 0.2)`}}>
+                  <div className="flex justify-around max-w-sm mx-auto">
+                      <button onClick={() => setProfileTab('echo')} className={`flex-1 py-3 text-center text-sm font-bold lowercase tracking-widest transition-colors ${profileTab === 'echo' ? 'border-b-2' : 'text-slate-400 hover:text-white border-b-2 border-transparent'}`} style={profileTab === 'echo' ? { color: `hsl(${currentAuraColor})`, borderColor: `hsl(${currentAuraColor})` } : {}}>echo</button>
+                      <button onClick={() => setProfileTab('r-echo')} className={`flex-1 py-3 text-center text-sm font-bold lowercase tracking-widest transition-colors ${profileTab === 'r-echo' ? 'border-b-2' : 'text-slate-400 hover:text-white border-b-2 border-transparent'}`} style={profileTab === 'r-echo' ? { color: `hsl(${currentAuraColor})`, borderColor: `hsl(${currentAuraColor})` } : {}}>r'echo</button>
+                      <button onClick={() => setProfileTab('vibes')} className={`flex-1 py-3 text-center text-sm font-bold lowercase tracking-widest transition-colors ${profileTab === 'vibes' ? 'border-b-2' : 'text-slate-400 hover:text-white border-b-2 border-transparent'}`} style={profileTab === 'vibes' ? { color: `hsl(${currentAuraColor})`, borderColor: `hsl(${currentAuraColor})` } : {}}>vibes</button>
+                  </div>
+                </div>
+                {displayedFeed.length > 0 ? (displayedFeed.map((item, index) => (<ResonanceCard key={`${item.id}-${index}`} style={{'--primary': getPostAuraColor(item), '--primary-glow': getPostAuraColor(item).replace(/ /g, ', ') } as React.CSSProperties}><div onClick={() => pushView({ focusedPost: item })} className="cursor-pointer"><div className="flex justify-between items-start mb-3"><div className="flex items-center gap-3"><div className="w-9 h-9 rounded-full border overflow-hidden"><img src={item.avatar} alt="avatar" className="w-full h-full object-cover" /></div><div><span className="text-sm font-bold" style={{ color: `hsl(${getPostAuraColor(item)})` }}>{item.username}</span><span className="text-[11px] text-slate-300 font-mono">@{item.handle} • {item.time}</span></div></div></div><p className="text-slate-200 text-base leading-relaxed font-light whitespace-pre-wrap pl-12">{item.text}</p></div></ResonanceCard>))) : (<motion.div className="text-center py-20 flex flex-col items-center text-slate-500"><h2 className="text-xl font-light lowercase tracking-widest text-slate-300">no vibrations found here.</h2></motion.div>)}
+              </motion.div>
+            ) : activeTab === 'notifications' ? (
+              <motion.div className="w-full max-w-md mx-auto flex flex-col gap-4">
+                  <h2 className="text-center text-slate-300 font-light tracking-[0.3em] uppercase text-2xl mb-4" style={{ color: `hsl(${profile.themeColor})`, textShadow: `0 0 10px hsla(${profile.themeColor.replace(/ /g, ',')}, 0.5)` }}>Notifications</h2>
+                  {notifications.length > 0 ? (notifications.map((notif) => (<ResonanceCard key={notif.id} style={{ '--primary': getPostAuraColor({avatar: notif.from.avatar}), '--primary-glow': getPostAuraColor({avatar: notif.from.avatar}).replace(/ /g, ', ') } as React.CSSProperties}><div className="flex items-start gap-4 p-1"><div className="w-8 h-8 flex-shrink-0 rounded-full bg-primary/20 flex items-center justify-center"><notif.icon size={16} className="text-primary" /></div><div className="flex-1"><img src={notif.from.avatar} alt={`${notif.from.username} avatar`} className="w-6 h-6 rounded-full inline-block mr-2 border border-white/10" /><p className="inline text-sm text-slate-200 font-light"><span className="font-bold" style={{color: 'white'}}>{notif.from.username}</span> {notif.content}</p><p className="text-xs text-slate-300 font-mono mt-1">{notif.time}</p></div>{notif.unread && <div className="w-2 h-2 rounded-full bg-primary mt-1 shadow-[0_0_8px_1px_hsl(var(--primary))]"></div>}</div></ResonanceCard>))) : (<div className="text-center py-20"><p className="text-sm text-slate-300 font-mono">no new vibrations.</p></div>)}
+              </motion.div>
+            ) : activeTab === 'inbox' ? (
+              <motion.div key="inbox-view" initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -20 }} transition={{ duration: 0.2 }} className="flex flex-col h-[85vh] max-w-2xl mx-auto">
+                  {!conversationWith ? (<><h2 className="text-center text-slate-300 font-light tracking-[0.3em] uppercase text-2xl mb-8" style={{ color: `hsl(${profile.themeColor})`, textShadow: `0 0 10px hsla(${profile.themeColor.replace(/ /g, ',')}, 0.5)` }}>Inbox</h2><div className="flex-1 overflow-y-auto custom-scrollbar -mr-4 pr-4"><motion.div className="flex flex-col gap-4" initial="hidden" animate="show" variants={{ show: { transition: { staggerChildren: 0.1 } } }}>{conversations.map((partner) => (<ResonanceCard key={partner.handle} style={{'--primary': partner.themeColor, '--primary-glow': partner.themeColor.replace(/ /g, ', ') } as React.CSSProperties} onClick={() => pushView({ tab: 'inbox', conversationWith: partner.handle, viewingProfile: partner })}><div className="flex items-start gap-4"><img src={partner.avatar} alt="avatar" className="w-10 h-10 rounded-full border-2 object-cover" style={{ borderColor: `hsl(${partner.themeColor})` }}/><div className="flex-1 overflow-hidden"><div className="flex items-center justify-between"><span className="font-bold text-sm" style={{ color: `hsl(${partner.themeColor})` }}>{partner.username}</span><span className="text-xs text-slate-300 font-mono flex-shrink-0">{partner.time}</span></div><p className="text-slate-300 mt-1 font-light text-sm truncate">{partner.lastMessage}</p></div></div></ResonanceCard>))}</motion.div></div></>) : 
+                  (() => {
+                      let partnerInfo = viewingProfile || conversations.find(p => p.handle === conversationWith);
+                      if (!partnerInfo) return <div>User not found.</div>;
+                      const threadMessages = activeConversationMessages;
+                      const partnerAuraColor = partnerInfo.themeColor;
+                      return (<><div onClick={() => pushView({ tab: 'user-profile', viewingProfile: partnerInfo })} className="flex items-center gap-3 mb-6 cursor-pointer group" style={{'--primary': partnerAuraColor, '--primary-glow': partnerAuraColor.replace(/ /g, ', ') } as React.CSSProperties}><img src={partnerInfo.avatar} alt="avatar" className="w-10 h-10 rounded-full border-2 border-primary object-cover group-hover:scale-105 transition-transform" /><div><h3 className="font-bold text-primary text-lg group-hover:brightness-125 transition-all">{partnerInfo.username || partnerInfo.handle}</h3><p className="text-sm font-mono text-slate-300">@{partnerInfo.handle}</p></div></div><div className="flex-1 overflow-y-auto custom-scrollbar -mr-4 pr-4">{<motion.div className="flex flex-col gap-4" initial="hidden" animate="show" variants={{ show: { transition: { staggerChildren: 0.05 } } }}>{threadMessages.length > 0 ? threadMessages.map((msg) => (<motion.div key={msg.id} variants={{ hidden: { opacity: 0, y: 20 }, show: { opacity: 1, y: 0 } }} className={`flex items-start gap-3 ${msg.self ? 'justify-end' : 'justify-start'}`}>{!msg.self && <img src={msg.avatar} alt="avatar" className="w-8 h-8 rounded-full border-2" style={{borderColor: `hsl(${msg.themeColor})`}} />}<div className={`max-w-xs md:max-w-md`}><ResonanceCard style={{'--primary': msg.themeColor, '--primary-glow': msg.themeColor.replace(/ /g, ', ') } as React.CSSProperties}><div className={cn("p-1", msg.self ? "rounded-br-none" : "rounded-bl-none")}><p className="relative text-base font-light leading-relaxed text-slate-100">{msg.text}</p></div></ResonanceCard></div>{msg.self && <img src={msg.avatar} alt="avatar" className="w-8 h-8 rounded-full border-2" style={{borderColor: `hsl(${msg.themeColor})`}} />}</motion.div>)) : <div className="text-center py-20 text-slate-300 font-mono text-sm">no messages yet.</div>}</motion.div>}</div><div className="mt-auto pt-6"><div className="relative flex items-center"><input value={inboxInput} onChange={(e) => setInboxInput(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && !e.shiftKey && (e.preventDefault(), handleSendInboxMessage())} placeholder="send a sovereign message..." className="w-full bg-white/5 border border-primary/20 rounded-full py-4 pl-6 pr-16 text-sm font-light lowercase focus:outline-none focus:border-primary/50 transition-all text-slate-200 placeholder:text-slate-500" style={{'--primary': partnerAuraColor, '--primary-glow': partnerAuraColor.replace(/ /g, ', ') } as React.CSSProperties}/><button onClick={handleSendInboxMessage} disabled={!inboxInput.trim()} className={`absolute right-2 transition-all duration-300 p-3 rounded-full ${inboxInput.trim() ? 'bg-primary text-primary-foreground hover:shadow-glow-md' : 'bg-slate-800 text-slate-600'}`} style={{'--primary': partnerAuraColor, '--primary-glow': partnerAuraColor.replace(/ /g, ', ') } as React.CSSProperties} aria-label="Send message"><Send size={18} strokeWidth={2} className="-rotate-45" /></button></div></div></>);
+                  })()}
+              </motion.div>
+            ) : null}
+          </motion.div>
+          )}
+        </AnimatePresence>
+      </main>
+      
+      {isHomeView && (
+          <motion.div animate={{ y: isNavVisible ? 0 : 100 }} transition={{ duration: 0.5, ease: [0.4, 0, 0.2, 1] }} className="fixed bottom-0 left-0 right-0 flex items-center justify-around py-5 bg-black/80 backdrop-blur-xl border-t border-white/5 z-[80]">
+            <button aria-label="Home" onClick={() => pushView({ tab: 'home' })} className={`p-2 transition-all ${activeTab === 'home' ? 'opacity-100 scale-110' : 'opacity-80 hover:opacity-100'}`}><svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M3 9.5L12 3L21 9.5V20C21 20.5523 20.5523 21 20 21H4C3.44772 21 3 20.5523 3 20V9.5Z" stroke="url(#paint0_linear)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/><defs><linearGradient id="paint0_linear" x1="3" y1="3" x2="21" y2="21" gradientUnits="userSpaceOnUse"><stop stopColor="hsl(var(--primary))"/><stop offset="1" stopColor="#3B82F6"/></linearGradient></defs></svg></button>
+            <button aria-label="Market" onClick={() => pushView({ tab: 'market' })} className={`p-2 transition-all ${activeTab === 'market' ? 'opacity-100 scale-110' : 'opacity-80 hover:opacity-100'}`}><svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M3 18L9 12L13 16L21 8M21 8H16M21 8V13" stroke="url(#paint1_linear)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/><defs><linearGradient id="paint1_linear" x1="3" y1="8" x2="21" y2="18" gradientUnits="userSpaceOnUse"><stop stopColor="hsl(var(--primary))"/><stop offset="1" stopColor="#3B82F6"/></linearGradient></defs></svg></button>
+            <button aria-label="Create new post" onClick={() => setIsComposerOpen(true)} className="flex items-center justify-center w-14 h-14 rounded-2xl bg-gradient-to-br from-primary to-blue-600 shadow-lg shadow-primary/20 active:scale-90 transition-all duration-500"><span className="text-3xl font-light" style={{color: 'white'}}>+</span></button>
+            <button aria-label="Inbox" onClick={handleInboxClick} className={`relative p-2 transition-all ${activeTab === 'inbox' ? 'opacity-100 scale-110' : 'opacity-80 hover:opacity-100'}`}><svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M3 7L12 13L21 7M4 4H20C21.1 4 22 4.9 22 6V18C22 19.1 21.1 20 20 20H4C2.9 20 2 19.1 2 18V6C2 4.9 2.9 4 4 4Z" stroke="url(#paint2_linear)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/><defs><linearGradient id="paint2_linear" x1="2" y1="4" x2="22" y2="20" gradientUnits="userSpaceOnUse"><stop stopColor="hsl(var(--primary))"/><stop offset="1" stopColor="#3B82F6"/></linearGradient></defs></svg>{hasUnreadMessages && (<span className="absolute top-1.5 right-1.5 block h-2 w-2 rounded-full bg-red-500 ring-1 ring-black" />)}</button>
+            <button aria-label="Wallet" onClick={() => pushView({ tab: 'wallet' })} className={`p-2 transition-all ${activeTab === 'wallet' ? 'opacity-100 scale-110' : 'opacity-80 hover:opacity-100'}`}><svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M20 12V8C20 6.89543 19.1046 6 18 6H4C2.89543 6 2 6.89543 2 8V16C2 17.1046 2.89543 18 4 18H18C19.1046 18 20 17.1046 20 16V14M20 12H17C15.8954 12 15 12.8954 15 14C15 15.1046 15.8954 16 17 16H20M20 12V14" stroke="url(#paint3_linear)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/><defs><linearGradient id="paint3_linear" x1="2" y1="6" x2="20" y2="18" gradientUnits="userSpaceOnUse"><stop stopColor="hsl(var(--primary))"/><stop offset="1" stopColor="#3B82F6"/></linearGradient></defs></svg></button>
+          </motion.div>
       )}
+      
+      <AnimatePresence>
+        {isComposerOpen && (<motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => setIsComposerOpen(false)} className="fixed inset-0 z-[100] flex items-center justify-center p-6 bg-black/80 backdrop-blur-xl"><motion.div initial={{ scale: 0.9, y: 20 }} animate={{ scale: 1, y: 0 }} exit={{ scale: 0.9, y: 20 }} onClick={(e) => e.stopPropagation()} className="w-full max-w-2xl bg-[#0a0a0a]/80 backdrop-blur-xl border border-white/10 rounded-[2.5rem] p-8 flex flex-col shadow-2xl"><div className="flex items-center justify-between mb-6"><div className="flex items-center gap-2"><img src={profile.avatar} alt="Your avatar" className="w-8 h-8 rounded-full border border-primary/50 object-cover" /><span className="text-sm font-bold lowercase" style={{color: `hsl(${profile.themeColor})`}}>{profile.username}</span></div><button aria-label="Close composer" onClick={() => setIsComposerOpen(false)} className="p-2 rounded-full hover:bg-white/10 text-slate-300"><X size={18} /></button></div><div className="flex gap-2 mb-4 p-1 bg-white/5 rounded-full"><button onClick={() => setComposerTab('media')} className={`flex-1 flex items-center justify-center gap-2 text-xs font-light lowercase tracking-widest py-2 rounded-full transition-colors ${composerTab === 'media' ? 'bg-primary/20 text-white' : 'text-slate-300 hover:bg-white/5'}`}><FileUp size={14}/>media</button><button onClick={() => setComposerTab('tekt')} className={`flex-1 flex items-center justify-center gap-2 text-xs font-light lowercase tracking-widest py-2 rounded-full transition-colors ${composerTab === 'tekt' ? 'bg-primary/20 text-white' : 'text-slate-300 hover:bg-white/5'}`}><Type size={14}/>tekt</button><button onClick={() => setComposerTab('artikel')} className={`flex-1 flex items-center justify-center gap-2 text-xs font-light lowercase tracking-widest py-2 rounded-full transition-colors ${composerTab === 'artikel' ? 'bg-primary/20 text-white' : 'text-slate-300 hover:bg-white/5'}`}><FileText size={14}/>artikel</button></div><div className="flex-1 flex flex-col gap-4">{composerTab === 'artikel' && (<input value={composerTitle} onChange={e => setComposerTitle(e.target.value)} placeholder="article title..." className="w-full bg-transparent text-xl text-slate-100 font-bold focus:outline-none placeholder:text-slate-500"/>)}<textarea value={composerText} onChange={e => setComposerText(e.target.value)} placeholder={composerTab === 'media' ? 'add a vibe to your media...' : composerTab === 'tekt' ? 'what is your vibe...' : 'your sovereign thoughts...'} className="w-full bg-transparent text-lg text-slate-200 resize-none focus:outline-none placeholder:text-slate-500" rows={composerTab === 'artikel' ? 4 : 4}/>{composerTab === 'media' && (<div className="mt-4">{mediaPreview ? (<div className="relative group rounded-2xl overflow-hidden border border-white/10">{mediaType === 'image' && <img src={mediaPreview} alt="media preview" className="w-full h-auto max-h-60 object-contain" />}{mediaType === 'video' && <video src={mediaPreview} className="w-full h-auto max-h-60" autoPlay muted loop playsInline />}<button aria-label="Remove media" onClick={() => { setMediaFile(null); setMediaPreview(null); }} className="absolute top-2 right-2 p-1.5 bg-black/50 rounded-full text-white opacity-0 group-hover:opacity-100 transition-opacity"><X size={16} /></button></div>) : (<button onClick={() => mediaInputRef.current?.click()} className="w-full h-32 border-2 border-dashed border-white/10 rounded-2xl flex flex-col items-center justify-center text-slate-500 hover:border-primary/50 hover:text-primary transition-colors"><Video size={24}/><span className="text-xs font-light lowercase mt-2">upload photo or video</span></button>)}</div>)}</div><div className="mt-6 flex justify-end"><button onClick={handlePost} disabled={isPosting || (composerTab === 'artikel' ? (!composerTitle.trim() || !composerText.trim()) : (!composerText.trim() && !mediaFile))} className={cn("py-3 px-8 text-primary-foreground rounded-full text-xs font-bold uppercase tracking-widest transition-all disabled:opacity-50 disabled:shadow-none", isPosting ? "bg-primary/20 shadow-glow-lg animate-pulse" : "bg-primary hover:shadow-[0_0_20px_rgba(var(--primary-glow),0.4)]")}>{isPosting ? "broadcasting..." : (composerTab === 'artikel' ? "publish" : "post")}</button></div></motion.div></motion.div>)}
+      </AnimatePresence>
+      <AnimatePresence>
+        {isProfileModalOpen && (<motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => setIsProfileModalOpen(false)} className="fixed inset-0 z-[100] flex items-center justify-center p-6 bg-black/80 backdrop-blur-xl"><motion.div initial={{ scale: 0.9, y: 20 }} animate={{ scale: 1, y: 0 }} exit={{ scale: 0.9, y: 20 }} onClick={(e) => e.stopPropagation()} style={{'--primary': profile.themeColor, '--primary-glow': profile.themeColor.replace(/ /g, ', ') } as React.CSSProperties} className="w-full max-w-sm bg-[#0a0a0a]/80 backdrop-blur-2xl border border-primary/20 rounded-[2.5rem] p-8 shadow-2xl"><h3 className="text-sm font-bold lowercase tracking-widest mb-6 text-primary">edit profile</h3><div className='flex flex-col gap-4'><div><label className='text-[10px] font-mono uppercase tracking-[0.2em] text-slate-300'>username</label><input value={tempProfile.username} onChange={(e) => setTempProfile(p => ({...p, username: e.target.value}))} className="w-full mt-1 p-3 bg-white/5 border border-primary/20 rounded-2xl text-sm font-mono lowercase focus:outline-none focus:border-primary placeholder:text-slate-500"/></div><div><label className='text-[10px] font-mono uppercase tracking-[0.2em] text-slate-300'>short bio</label><textarea value={tempProfile.bio} onChange={(e) => setTempProfile(p => ({...p, bio: e.target.value.toLowerCase()}))} className="w-full mt-1 p-3 bg-white/5 border border-primary/20 rounded-2xl text-sm font-mono lowercase focus:outline-none focus:border-primary resize-none placeholder:text-slate-500" rows={2} placeholder="a short, sovereign vibe."/></div><div><label className='text-[10px] font-mono uppercase tracking-[0.2em] text-slate-300'>extended bio & links</label><textarea value={tempProfile.extendedBio} onChange={(e) => setTempProfile(p => ({...p, extendedBio: e.target.value.toLowerCase()}))} className="w-full mt-1 p-3 bg-white/5 border border-primary/20 rounded-2xl text-sm font-mono lowercase focus:outline-none focus:border-primary resize-none placeholder:text-slate-500" rows={4} placeholder="your story, projects, social links..."/></div><div><label className='text-[10px] font-mono uppercase tracking-[0.2em] text-slate-300'>primary website</label><input value={tempProfile.websiteUrl} onChange={(e) => setTempProfile(p => ({...p, websiteUrl: e.target.value.toLowerCase()}))} className="w-full mt-1 p-3 bg-white/5 border border-primary/20 rounded-2xl text-sm font-mono lowercase focus:outline-none focus:border-primary placeholder:text-slate-500" placeholder="https://your-site.com"/></div></div><div className="flex gap-4 mt-8"><button onClick={() => setIsProfileModalOpen(false)} className="flex-1 py-3 rounded-2xl bg-white/5 border border-white/10 text-xs font-bold uppercase tracking-widest hover:bg-white/10 transition-all">cancel</button><button onClick={handleProfileSave} disabled={tempProfile.username === profile.username && tempProfile.bio === profile.bio && tempProfile.extendedBio === (profile.extendedBio || '') && tempProfile.websiteUrl === (profile.websiteUrl || '')} className="flex-1 py-3 rounded-2xl bg-primary text-primary-foreground text-xs font-bold uppercase tracking-widest hover:shadow-[0_0_20px_rgba(var(--primary-glow),0.4)] transition-all disabled:opacity-50">save</button></div></motion.div></motion.div>)}
+      </AnimatePresence>
+      <AnimatePresence>
+        {showShareModal && (<motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => setShowShareModal(false)} className="fixed inset-0 bg-black/70 backdrop-blur-sm z-[110] flex items-end"><motion.div initial={{ y: "100%" }} animate={{ y: 0 }} exit={{ y: "100%" }} transition={{ type: "spring", stiffness: 300, damping: 30 }} onClick={(e) => e.stopPropagation()} className="w-full bg-black/80 backdrop-blur-xl rounded-t-3xl border-t-2" style={{ borderColor: `hsl(var(--primary))`}}><div className="p-8 flex flex-col gap-6"><button onClick={handleCopyLink} className="flex items-center gap-4 text-slate-300 hover:text-white group"><Copy size={20} strokeWidth={1.5} className="text-primary group-hover:scale-110 transition-transform" /><span className="text-lg font-light lowercase tracking-wider">copy link</span></button><button onClick={handleNativeShare} className="flex items-center gap-4 text-slate-300 hover:text-white group"><Share2 size={20} strokeWidth={1.5} className="text-primary group-hover:scale-110 transition-transform" /><span className="text-lg font-light lowercase tracking-wider">share with...</span></button></div></motion.div></motion.div>)}
+      </AnimatePresence>
     </div>
   );
 }

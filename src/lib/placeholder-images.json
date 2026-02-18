@@ -1,22 +1,34 @@
 {
   "placeholderImages": [
     {
-      "id": "vibecoder-avatar",
-      "description": "Avatar for VibeCoder",
-      "imageUrl": "https://images.unsplash.com/photo-1604076913837-52ab5629fba9?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&ixid=M3w3NDE5ODJ8MHwxfHNlYXJjaHw2fHxhYnN0cmFjdCUyMGdyYWRpZW50fGVufDB8fHx8MTc2OTcxODU3OHww&ixlib=rb-4.1.0&q=80&w=1080",
-      "imageHint": "abstract gradient"
-    },
-    {
       "id": "current-user-avatar",
       "description": "Avatar for the current user",
-      "imageUrl": "https://images.unsplash.com/photo-1476445704028-a36e0c798192?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&ixid=M3w3NDE5ODJ8MHwxfHNlYXJjaHwxMHx8YWJzdHJhY3QlMjBnZW9tZXRyaWN8ZW58MHx8fHwxNzY5ODI0MzI0fDA&ixlib=rb-4.1.0&q=80&w=1080",
-      "imageHint": "abstract geometric"
+      "imageUrl": "https://images.unsplash.com/photo-1517336714731-489689fd1ca8?q=80&w=2952&auto=format&fit=crop&ixlib=rb-4.0.3&ixid=M3wxMjA3fDB8MHxwaG90by1wYWdlfHx8fGVufDB8fHx8fA%3D%3D",
+      "imageHint": "laptop desk"
     },
     {
-      "id": "another-user-avatar",
-      "description": "Avatar for another user",
-      "imageUrl": "https://images.unsplash.com/photo-1595411425732-e69c1abe2763?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&ixid=M3w3NDE5ODJ8MHwxfHNlYXJjaHwyfHxhYnN0cmFjdCUyMHNoYXBlc3xlbnwwfHx8fDE3Njk4Mjc1Njd8MA&ixlib=rb-4.1.0&q=80&w=1080",
-      "imageHint": "abstract shapes"
+      "id": "nova-avatar",
+      "description": "Avatar for Nova_Architect",
+      "imageUrl": "https://images.unsplash.com/photo-1534488972429-c09471f37521?q=80&w=3000&auto=format&fit=crop&ixlib=rb-4.0.3&ixid=M3wxMjA3fDB8MHxwaG90by1wYWdlfHx8fGVufDB8fHx8fA%3D%3D",
+      "imageHint": "blue abstract"
+    },
+    {
+      "id": "ql-avatar",
+      "description": "Avatar for Quantum_Leaper",
+      "imageUrl": "https://images.unsplash.com/photo-1507608616759-54f48f0af0ee?q=80&w=3000&auto=format&fit=crop&ixlib=rb-4.0.3&ixid=M3wxMjA3fDB8MHxwaG90by1wYWdlfHx8fGVufDB8fHx8fA%3D%3D",
+      "imageHint": "teal texture"
+    },
+    {
+      "id": "gov-avatar",
+      "description": "Avatar for DAO_Steward",
+      "imageUrl": "https://images.unsplash.com/photo-1557683316-973673baf926?q=80&w=2929&auto=format&fit=crop&ixlib=rb-4.0.3&ixid=M3wxMjA3fDB8MHxwaG90by1wYWdlfHx8fGVufDB8fHx8fA%3D%3D",
+      "imageHint": "purple red"
+    },
+    {
+      "id": "alpha-avatar",
+      "description": "Avatar for Alpha_Vibes",
+      "imageUrl": "https://images.unsplash.com/photo-1557682224-5b8590b9ec98?q=80&w=2940&auto=format&fit=crop&ixlib=rb-4.0.3&ixid=M3wxMjA3fDB8MHxwaG90by1wYWdlfHx8fGVufDB8fHx8fA%3D%3D",
+      "imageHint": "green blue"
     }
   ]
 }
