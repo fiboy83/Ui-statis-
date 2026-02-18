@@ -35,9 +35,24 @@ export function PrivyClientProvider({ children }: { children: React.ReactNode })
 
   const privyAppId = process.env.NEXT_PUBLIC_PRIVY_APP_ID;
 
-  if (!privyAppId) {
-    console.warn("Privy App ID not found. Please set NEXT_PUBLIC_PRIVY_APP_ID. UI will have limited functionality.");
-    return <>{children}</>;
+  if (!privyAppId || privyAppId === 'YOUR_PRIVY_APP_ID') {
+    return (
+      <div style={{
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: 'center',
+        justifyContent: 'center',
+        height: '100vh',
+        backgroundColor: '#050505',
+        color: 'white',
+        fontFamily: 'monospace',
+        padding: '2rem',
+        textAlign: 'center',
+      }}>
+        <h1 style={{ fontSize: '1.5rem', color: '#f87171' }}>Privy App ID is not configured.</h1>
+        <p style={{ marginTop: '1rem', color: '#cbd5e1' }}>Please set <code style={{ background: '#333', padding: '0.2rem 0.4rem', borderRadius: '4px' }}>NEXT_PUBLIC_PRIVY_APP_ID</code> in your <code style={{ background: '#333', padding: '0.2rem 0.4rem', borderRadius: '4px' }}>.env</code> file.</p>
+      </div>
+    );
   }
 
   return (
