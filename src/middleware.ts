@@ -1,2 +1,6 @@
-// This file has been emptied to remove blockchain dependencies.
-// The application is now running in 100% off-chain mode.
+import { NextResponse } from 'next/server'
+import type { NextRequest } from 'next/server'
+
+export function middleware(request: NextRequest) {
+  return NextResponse.next()
+}
