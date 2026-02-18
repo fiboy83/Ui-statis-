@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Menu, Search, X, Share2, MessageSquare, Repeat, Sparkles, Send, Copy, ArrowLeft, Edit2, FileUp, Video, Type, FileText, Bookmark, User, Bell, DollarSign, Settings, Landmark, Network, Globe } from 'lucide-react';
+import { Menu, Search, X, Share2, MessageSquare, Repeat, Sparkles, Send, Copy, ArrowLeft, Edit2, FileUp, Video, Type, FileText, Bookmark, User, Bell, DollarSign, Settings } from 'lucide-react';
 import { useToast } from "@/hooks/use-toast";
 import { cn } from '@/lib/utils';
 import { formatDistanceToNow } from 'date-fns';
@@ -752,13 +752,6 @@ export default function VibesphereApp() {
                               {hasUnreadNotifications && (<span className="absolute top-0 right-0 block h-2 w-2 rounded-full bg-primary ring-2 ring-[#050505] shadow-[0_0_8px_1px_hsl(var(--primary))] transition-all duration-500" />)}
                           </div>
                           <span className={`text-lg font-bold tracking-widest lowercase ${activeTab === 'notifications' ? 'text-shadow-glow' : ''}`}>notifications</span>
-                      </div>
-                  </button>
-                  <button onClick={() => pushView({ tab: 'pharos-eco' })} className={`group relative flex w-full items-center gap-4 rounded-2xl border p-4 text-left transition-all duration-300 ${activeTab === 'pharos-eco' ? 'border-primary/30 text-primary shadow-[0_0_10px_rgba(var(--primary-glow),0.2)]' : 'border-primary/20 text-primary/70 hover:border-primary/20 hover:text-primary'}`}>
-                      <div className={`absolute inset-0 rounded-2xl opacity-0 transition-opacity duration-300 group-hover:opacity-100 ${activeTab === 'pharos-eco' ? 'opacity-100' : ''}`} style={{ background: `radial-gradient(circle at center, hsla(var(--primary-glow), ${activeTab === 'pharos-eco' ? '0.15' : '0.1'}) 0%, transparent 70%)` }}/>
-                      <div className="relative flex items-center gap-4">
-                          <Globe size={20} strokeWidth={1.5} className={`${activeTab === 'pharos-eco' ? 'drop-shadow-[0_0_3px_hsl(var(--primary-glow))]' : ''}`} />
-                          <span className={`text-xl font-bold tracking-widest lowercase ${activeTab === 'pharos-eco' ? 'text-shadow-glow' : ''}`}>pharos eco</span>
                       </div>
                   </button>
                   <button onClick={() => pushView({ tab: 'settings' })} className={`group relative flex w-full items-center gap-4 rounded-2xl border p-4 text-left transition-all duration-300 ${activeTab === 'settings' ? 'border-primary/30 text-primary shadow-[0_0_10px_rgba(var(--primary-glow),0.2)]' : 'border-primary/20 text-primary/70 hover:border-primary/20 hover:text-primary'}`}>
